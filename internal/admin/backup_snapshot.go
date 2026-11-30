@@ -9,17 +9,21 @@ import (
 	"path/filepath"
 	"quiclab/internal/backup"
 	"quiclab/internal/mdm"
+	"quiclab/internal/vpninterface"
 	"strings"
 )
 
 type backupParticipant struct {
-	files          backup.FileParticipant
-	config         Config
-	sources        map[string]string
-	prepared       map[string][]byte
-	hashes         map[string][32]byte
-	currentSources map[string]string
-	validateServer []func([]byte) error
+	files             backup.FileParticipant
+	config            Config
+	sources           map[string]string
+	prepared          map[string][]byte
+	hashes            map[string][32]byte
+	currentSources    map[string]string
+	validateServer    []func([]byte) error
+	currentInterfaces []vpninterface.Config
+	catalogHash       [32]byte
+	catalogPresent    bool
 }
 
 // NewBackupParticipant resolves credentials from the authoritative durable
@@ -27,8 +31,13 @@ type backupParticipant struct {
 func NewBackupParticipant(cfg Config, sources map[string]string, validateServer ...func([]byte) error) backup.Participant {
 	p := &backupParticipant{config: cfg, sources: sources, validateServer: validateServer}
 	p.files = backup.FileParticipant{Root: cfg.DataDir, Prefix: "data", Copy: func(rel string) bool { return rel == "cellgeo/cells.sqlite" }, Required: []string{"identities.json"}, Include: func(rel string, kind backup.Kind) bool {
-		if rel == "identities.json" || rel == "mdm/state.json" || rel == "vless/vless-state.json" {
+		if rel == "identities.json" || rel == "mdm/state.json" || rel == "vless/vless-state.json" || rel == "interfaces/catalog.json" {
 			return true
+		}
+		for _, c := range p.currentInterfaces {
+			if rel == "interfaces/"+c.ID+".json" {
+				return true
+			}
 		}
 		if kind != backup.Full {
 			return false
@@ -38,6 +47,24 @@ func NewBackupParticipant(cfg Config, sources map[string]string, validateServer 
 	return p
 }
 func (p *backupParticipant) Prepare(ctx context.Context, kind backup.Kind) error {
+	catalog, catalogErr := vpninterface.ReadBounded(filepath.Join(p.config.DataDir, "interfaces/catalog.json"))
+	if catalogErr != nil && !os.IsNotExist(catalogErr) {
+		return catalogErr
+	}
+	p.catalogPresent = catalogErr == nil
+	p.catalogHash = sha256.Sum256(catalog)
+	interfaces, err := vpninterface.NewStore(filepath.Join(p.config.DataDir, "interfaces")).Configs(p.config.VPNInterfaces)
+	if err != nil {
+		return err
+	}
+	p.currentInterfaces = interfaces
+	p.files.Required = []string{"identities.json"}
+	if p.catalogPresent {
+		p.files.Required = append(p.files.Required, "interfaces/catalog.json")
+	}
+	for _, c := range interfaces {
+		p.files.Required = append(p.files.Required, "interfaces/"+c.ID+".json")
+	}
 	if err := p.files.Prepare(ctx, kind); err != nil {
 		return err
 	}
@@ -48,6 +75,7 @@ func (p *backupParticipant) Prepare(ctx context.Context, kind backup.Kind) error
 		p.currentSources[name] = path
 	}
 	current := p.config
+	current.VPNInterfaces = interfaces
 	identities, err := os.ReadFile(filepath.Join(p.config.DataDir, "identities.json"))
 	if err != nil {
 		return err
@@ -85,6 +113,13 @@ func (p *backupParticipant) Prepare(ctx context.Context, kind backup.Kind) error
 		}
 		p.prepared["config/awg.json"] = raw
 	}
+	for _, c := range current.VPNInterfaces {
+		raw, e := json.Marshal(map[string]any{"data_dir": filepath.Join(current.DataDir, "interfaces"), "instance": c, "transport": c.Transport})
+		if e != nil {
+			return e
+		}
+		p.prepared["config/interfaces/"+c.ID+".json"] = raw
+	}
 	for name, src := range p.currentSources {
 		if !strings.HasPrefix(name, "config/") || strings.Contains(name, "..") || strings.ContainsAny(name, "\\\x00") {
 			return errors.New("invalid backup inventory name")
@@ -103,6 +138,14 @@ func (p *backupParticipant) Prepare(ctx context.Context, kind backup.Kind) error
 	return nil
 }
 func (p *backupParticipant) Pin(ctx context.Context, kind backup.Kind, dir string) (func() error, error) {
+	if err := p.checkCatalog(filepath.Join(p.config.DataDir, "interfaces/catalog.json")); err != nil {
+		return nil, err
+	}
+	// Prepare runs before the publication barrier. Refuse a catalog that changed
+	// while the file inventory and worker configurations were being generated.
+	if err := validateVPNCatalog(filepath.Join(p.config.DataDir, "interfaces"), p.currentInterfaces); err != nil {
+		return nil, err
+	}
 	if _, err := p.files.Pin(ctx, kind, dir); err != nil {
 		return nil, err
 	}
@@ -113,6 +156,9 @@ func (p *backupParticipant) Pin(ctx context.Context, kind backup.Kind, dir strin
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0700); err != nil {
+			return nil, err
+		}
 		if err := os.WriteFile(filepath.Join(dir, name), raw, 0600); err != nil {
 			return nil, err
 		}
@@ -120,6 +166,12 @@ func (p *backupParticipant) Pin(ctx context.Context, kind backup.Kind, dir strin
 	return nil, nil
 }
 func (p *backupParticipant) Transform(ctx context.Context, kind backup.Kind, dir string) (result error) {
+	if err := p.checkCatalog(filepath.Join(dir, "data/interfaces/catalog.json")); err != nil {
+		return err
+	}
+	if err := validateVPNCatalog(filepath.Join(dir, "data/interfaces"), p.currentInterfaces); err != nil {
+		return err
+	}
 	defer func() {
 		if result == nil && len(p.validateServer) > 0 {
 			result = ValidateBackup(&backup.Verified{Dir: dir, Manifest: backup.Manifest{Kind: kind}}, false, p.validateServer...)
@@ -162,4 +214,15 @@ func (p *backupParticipant) Transform(ctx context.Context, kind backup.Kind, dir
 		return closeErr
 	}
 	return os.Rename(tmp.Name(), name)
+}
+
+func (p *backupParticipant) checkCatalog(path string) error {
+	raw, err := vpninterface.ReadBounded(path)
+	if os.IsNotExist(err) && !p.catalogPresent {
+		return nil
+	}
+	if err != nil || !p.catalogPresent || sha256.Sum256(raw) != p.catalogHash {
+		return errors.New("VPN catalog changed while creating backup; retry backup")
+	}
+	return nil
 }

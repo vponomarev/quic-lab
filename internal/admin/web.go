@@ -16,6 +16,7 @@ import (
 	"quiclab/internal/editor"
 	"quiclab/internal/mdm"
 	"quiclab/internal/research"
+	"quiclab/internal/vpninterface"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,6 +32,9 @@ type ticket struct {
 	Until time.Time
 }
 type Web struct {
+	VPNControl     vpnController
+	vpnPreviews    map[string]vpnImportPreview
+	vpnStore       *vpninterface.Store
 	cellDB         *cellgeo.Store
 	cellDBErr      error
 	cellDBOnce     sync.Once
@@ -62,6 +66,8 @@ type Web struct {
 func NewWeb(c Config, s *Store) *Web {
 	u, _ := url.Parse(c.PublicURL)
 	w := &Web{Config: c, Store: s, sessions: make(map[string]session), tickets: make(map[string]ticket), base: u.Path, origin: u.Scheme + "://" + u.Host}
+	w.VPNControl = vpninterface.ControlClient{}
+	w.vpnStore = vpninterface.NewStore(filepath.Join(c.DataDir, "interfaces"))
 	w.cellGeo = newCellResolver()
 	w.Editor = editor.NewStore(nil)
 	w.Editor.EnableAudit(filepath.Join(c.DataDir, "editor-audit"))
@@ -70,6 +76,7 @@ func NewWeb(c Config, s *Store) *Web {
 }
 func (w *Web) Handler() http.Handler {
 	m := http.NewServeMux()
+	w.vpnInterfaceRoutes(m)
 	w.trackRoutes(m)
 	w.serverExitRoutes(m)
 	w.editorRoutes(m)
@@ -158,6 +165,9 @@ func (w *Web) Handler() http.Handler {
 			}
 		}
 		limit := int64(16384)
+		if r.URL.Path == "/vpn-interfaces/manage" {
+			limit = 5 << 20
+		}
 		if r.URL.Path == "/mdm/cell-db/positions" {
 			limit = 256 << 10
 		}

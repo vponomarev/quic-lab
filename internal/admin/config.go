@@ -12,6 +12,7 @@ import (
 	"quiclab/internal/serverexit"
 	"quiclab/internal/transit"
 	"quiclab/internal/vlessserver"
+	"quiclab/internal/vpninterface"
 	"strconv"
 	"strings"
 )
@@ -42,6 +43,7 @@ type Profile struct {
 	Routes          string   `json:"routes,omitempty"`
 }
 type Config struct {
+	VPNInterfaces   []vpninterface.Config   `json:"vpn_interfaces,omitempty"`
 	ServerExits     []serverexit.Definition `json:"server_exits,omitempty"`
 	ManagementOnly  bool                    `json:"management_only,omitempty"`
 	BackupMiB       int                     `json:"backup_mib,omitempty"`
@@ -76,6 +78,25 @@ func ReadConfig(file string) (Config, error) {
 	return c, c.Validate()
 }
 func (c Config) Validate() error {
+	if err := vpninterface.ValidateAll(c.VPNInterfaces); err != nil {
+		return err
+	}
+	if c.ManagementOnly && len(c.VPNInterfaces) > 0 {
+		return errors.New("management_only conflicts with VPN interfaces")
+	}
+	for _, i := range c.VPNInterfaces {
+		if c.AWG != nil && i.Port() == c.AWG.Port() {
+			return errors.New("VPN interface port conflicts with legacy AWG")
+		}
+		for _, v := range []string{c.Echo.Endpoint, c.VPN.QUIC} {
+			_, p, _ := net.SplitHostPort(v)
+			port, _ := strconv.Atoi(p)
+			if port == i.Port() {
+				return errors.New("VPN interface port conflicts with QUIC")
+			}
+		}
+	}
+
 	if _, err := serverexit.NewCatalog(c.ServerExits); err != nil {
 		return err
 	}

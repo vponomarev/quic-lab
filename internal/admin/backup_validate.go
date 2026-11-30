@@ -16,6 +16,7 @@ import (
 	"quiclab/internal/mdm"
 	"quiclab/internal/transit"
 	"quiclab/internal/vlessserver"
+	"quiclab/internal/vpninterface"
 	"reflect"
 	"strings"
 )
@@ -24,10 +25,30 @@ func ValidateBackup(v *backup.Verified, restoring bool, validateServer ...func([
 	if v == nil {
 		return errors.New("missing verified backup")
 	}
+	read := func(name string) ([]byte, error) {
+		p := filepath.Join(v.Dir, name)
+		info, e := os.Stat(p)
+		if e != nil {
+			return nil, e
+		}
+		if !info.Mode().IsRegular() || info.Size() > 64<<20 {
+			return nil, errors.New("backup component exceeds size limit")
+		}
+		return os.ReadFile(p)
+	}
 	allowedConfig := map[string]bool{"awg.json": true, "admin.json": true, "server.json": true, "cert.pem": true, "key.pem": true, "client-ca.pem": true, "transit.json": true, "vless-cert.pem": true, "vless-key.pem": true}
+	var initial Config
+	if raw, e := read("config/admin.json"); e != nil || json.Unmarshal(raw, &initial) != nil || initial.Validate() != nil {
+		initial.VPNInterfaces = nil // Preserve validation order; the full config check follows below.
+	}
+	vpnPaths := map[string]bool{}
+	for _, c := range initial.VPNInterfaces {
+		vpnPaths["data/interfaces/"+c.ID+".json"] = true
+		allowedConfig["interfaces/"+c.ID+".json"] = true
+	}
 	for _, entry := range v.Manifest.Entries {
 		path := entry.Path
-		ok := path == "data/identities.json" || path == "data/mdm/state.json" || path == "data/vless/vless-state.json"
+		ok := vpnPaths[path] || path == "data/interfaces/catalog.json" || path == "data/identities.json" || path == "data/mdm/state.json" || path == "data/vless/vless-state.json"
 		if strings.HasPrefix(path, "config/") {
 			ok = allowedConfig[strings.TrimPrefix(path, "config/")]
 		}
@@ -42,17 +63,6 @@ func ValidateBackup(v *backup.Verified, restoring bool, validateServer ...func([
 	if err := cellgeo.ValidateBackup(cellPath); err != nil && !os.IsNotExist(err) {
 		return errors.New("invalid backup cell database")
 	}
-	read := func(name string) ([]byte, error) {
-		p := filepath.Join(v.Dir, name)
-		info, e := os.Stat(p)
-		if e != nil {
-			return nil, e
-		}
-		if !info.Mode().IsRegular() || info.Size() > 64<<20 {
-			return nil, errors.New("backup component exceeds size limit")
-		}
-		return os.ReadFile(p)
-	}
 	raw, err := read("config/admin.json")
 	if err != nil {
 		return errors.New("missing admin configuration")
@@ -60,6 +70,28 @@ func ValidateBackup(v *backup.Verified, restoring bool, validateServer ...func([
 	var cfg Config
 	if json.Unmarshal(raw, &cfg) != nil || cfg.Validate() != nil {
 		return errors.New("invalid backup admin configuration")
+	}
+	if err := validateVPNCatalog(filepath.Join(v.Dir, "data/interfaces"), cfg.VPNInterfaces); err != nil {
+		return err
+	}
+	for _, c := range cfg.VPNInterfaces {
+		rawState, e := read("data/interfaces/" + c.ID + ".json")
+		var state vpninterface.State
+		if e != nil || json.Unmarshal(rawState, &state) != nil || c.ValidateState(state) != nil {
+			return errors.New("invalid or missing VPN interface identity")
+		}
+		raw, e := read("config/interfaces/" + c.ID + ".json")
+		if e != nil {
+			return errors.New("missing VPN interface worker configuration")
+		}
+		var worker struct {
+			DataDir   string              `json:"data_dir"`
+			Instance  vpninterface.Config `json:"instance"`
+			Transport string              `json:"transport"`
+		}
+		if json.Unmarshal(raw, &worker) != nil || worker.DataDir != filepath.Join(cfg.DataDir, "interfaces") || worker.Transport != c.Transport || !reflect.DeepEqual(worker.Instance, c) {
+			return errors.New("inconsistent VPN interface configuration")
+		}
 	}
 	raw, err = read("config/server.json")
 	if err != nil {
@@ -236,6 +268,29 @@ func ValidateBackup(v *backup.Verified, restoring bool, validateServer ...func([
 		if v.Manifest.Entries[i].Path == "data/mdm/state.json" {
 			v.Manifest.Entries[i].Size = int64(len(out))
 			v.Manifest.Entries[i].SHA256 = hex.EncodeToString(hash[:])
+		}
+	}
+	return nil
+}
+
+// Legacy backups without a catalog remain valid. A present catalog may contain
+// a subset of startup definitions, but it must not override or add definitions
+// absent from the generated admin configuration.
+func validateVPNCatalog(dir string, expected []vpninterface.Config) error {
+	actual, err := vpninterface.NewStore(dir).Configs(expected)
+	if err != nil {
+		return errors.New("invalid VPN interface catalog")
+	}
+	if len(actual) != len(expected) {
+		return errors.New("inconsistent VPN interface catalog; retry backup")
+	}
+	byID := make(map[string]vpninterface.Config, len(expected))
+	for _, c := range expected {
+		byID[c.ID] = c
+	}
+	for _, c := range actual {
+		if old, ok := byID[c.ID]; !ok || !reflect.DeepEqual(old, c) {
+			return errors.New("inconsistent VPN interface catalog; retry backup")
 		}
 	}
 	return nil

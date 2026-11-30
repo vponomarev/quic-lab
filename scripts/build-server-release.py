@@ -35,8 +35,22 @@ for arch in (["amd64", "arm64"] if a.arch == "all" else [a.arch]):
         vless = Path(tmp) / "quic-lab-vless"
         subprocess.run(["go", "build", "-trimpath", "-o", str(vless), "./cmd/vless-server"], cwd=root,
                        env={**os.environ, "GOOS": "linux", "GOARCH": arch, "CGO_ENABLED": "0"}, check=True)
+        vpn = Path(tmp) / "quic-lab-vpn"
+        subprocess.run(["go", "build", "-trimpath", "-o", str(vpn), "./cmd/vpn-interface"], cwd=root,
+                       env={**os.environ, "GOOS": "linux", "GOARCH": arch, "CGO_ENABLED": "0"}, check=True)
+        importer = Path(tmp) / "quic-lab-vpn-import"
+        subprocess.run(["go", "build", "-trimpath", "-o", str(importer), "./cmd/vpn-import"], cwd=root,
+                       env={**os.environ, "GOOS": "linux", "GOARCH": arch, "CGO_ENABLED": "0"}, check=True)
         archive = out / (name + ".tar.gz")
-        files = [(vless, "quic-lab-vless", 0o755),
+        files = [(vpn, "quic-lab-vpn", 0o755),
+                 (importer, "quic-lab-vpn-import", 0o755),
+                 (root / "scripts/vpn-control.py", "vpn-control.py", 0o755),
+                 (root / "scripts/install-vpn-control.py", "install-vpn-control.py", 0o755),
+                 (root / "scripts/vpn-network.py", "vpn-network.py", 0o755),
+                 (root / "scripts/install-vpn-interface.py", "install-vpn-interface.py", 0o755),
+                 (root / "docs/vpn-interfaces.md", "vpn-interfaces.md", 0o644),
+                 (root / "docs/vpn-interfaces-verification.md", "vpn-interfaces-verification.md", 0o644),
+                 (vless, "quic-lab-vless", 0o755),
                  (transit, "quic-lab-transit", 0o755),
                  (root / "scripts/install-transit.py", "install-transit.py", 0o755),
                  (root / "scripts/transit-network.py", "transit-network.py", 0o755), (binary, "quic-lab-server", 0o755), (worker, "quic-lab-awg", 0o755),
@@ -67,7 +81,7 @@ for arch in (["amd64", "arm64"] if a.arch == "all" else [a.arch]):
                 info = tar.gettarinfo(str(source), arcname=name + "/" + target)
                 info.mode, info.uid, info.gid, info.uname, info.gname = mode, 0, 0, "root", "root"
                 data = source.read_bytes()
-                if source not in (binary, worker, transit, vless):
+                if source not in (binary, worker, transit, vless, vpn, importer):
                     data = data.replace(b"\r\n", b"\n")
                 info.size = len(data)
                 tar.addfile(info, io.BytesIO(data))

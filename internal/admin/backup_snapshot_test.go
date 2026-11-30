@@ -9,6 +9,7 @@ import (
 	"quiclab/internal/backup"
 	"quiclab/internal/serverexit"
 	"quiclab/internal/vlessserver"
+	"quiclab/internal/vpninterface"
 	"testing"
 	"time"
 )
@@ -184,5 +185,105 @@ func TestBackupIncludesAWGWorkerConfig(t *testing.T) {
 	}
 	if json.Unmarshal(b, &worker) != nil || worker.DataDir != root || worker.AWG.Interface != "ql-awg0" {
 		t.Fatal("invalid worker configuration")
+	}
+}
+
+func TestBackupPreservesVPNInterfaceKeys(t *testing.T) {
+	cfg := config(t)
+	if _, e := OpenStore(cfg.DataDir); e != nil {
+		t.Fatal(e)
+	}
+	cfg.VPNInterfaces = []vpninterface.Config{{ID: "plain", Protocol: "wg", Namespace: "ql-plain", Interface: "wg0", Endpoint: "vpn.example:51820", Address: "10.8.0.1/24", DNS: "1.1.1.1", AllowedIPs: []string{"0.0.0.0/0"}, MTU: 1280}}
+	store := vpninterface.NewStore(filepath.Join(cfg.DataDir, "interfaces"))
+	c := cfg.VPNInterfaces[0]
+	store.Create(c)
+	peer, _ := store.Add(c, "phone")
+	state, _ := store.Read(c)
+	vpninterface.WriteJSON(vpninterface.StatusPath(store.Dir, c), vpninterface.Status{})
+	backup.EnablePublication(cfg.DataDir)
+	for _, kind := range []backup.Kind{backup.Config, backup.Full} {
+		coordinator := backup.NewCoordinator(cfg.DataDir, []backup.Participant{NewBackupParticipant(cfg, nil)}, "test")
+		snap, e := coordinator.Capture(context.Background(), kind)
+		if e != nil {
+			t.Fatal(e)
+		}
+		restored, e := vpninterface.NewStore(filepath.Join(snap.Dir, "data/interfaces")).Read(c)
+		if e != nil || restored.Identity.Private != state.Identity.Private || restored.Peers[0].Private != peer.Private {
+			t.Fatal("VPN keys missing from backup", e)
+		}
+		if _, e := os.Stat(filepath.Join(snap.Dir, "config/interfaces/plain.json")); e != nil {
+			t.Fatal("worker configuration absent", e)
+		}
+		if _, e := os.Stat(filepath.Join(snap.Dir, "data/interfaces/plain.status.json")); !os.IsNotExist(e) {
+			t.Fatal("runtime status included")
+		}
+		snap.Release()
+	}
+}
+
+func TestBackupResolvesDynamicVPNCatalog(t *testing.T) {
+	cfg := config(t)
+	identities, e := OpenStore(cfg.DataDir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	store := vpninterface.NewStore(filepath.Join(cfg.DataDir, "interfaces"))
+	c := vpninterface.Config{ID: "dynamic", Protocol: "wg", Namespace: "vpn-dynamic", Interface: "wg0", Endpoint: "vpn.example:51820", Address: "10.8.0.1/24", DNS: "1.1.1.1", AllowedIPs: []string{"0.0.0.0/0"}, MTU: 1280}
+	participant := NewBackupParticipant(cfg, validBackupSources(t, identities))
+	if e := store.Create(c); e != nil {
+		t.Fatal(e)
+	}
+	if e := store.Register(c, nil); e != nil {
+		t.Fatal(e)
+	}
+	backup.EnablePublication(cfg.DataDir)
+	for _, kind := range []backup.Kind{backup.Config, backup.Full} {
+		coordinator := backup.NewCoordinator(cfg.DataDir, []backup.Participant{participant}, "test")
+		snap, e := coordinator.Capture(context.Background(), kind)
+		if e != nil {
+			t.Fatal(e)
+		}
+		var got Config
+		raw, e := os.ReadFile(filepath.Join(snap.Dir, "config/admin.json"))
+		if e != nil || json.Unmarshal(raw, &got) != nil || len(got.VPNInterfaces) != 1 || got.VPNInterfaces[0].ID != c.ID {
+			t.Fatal("dynamic config absent")
+		}
+		for _, name := range []string{"data/interfaces/catalog.json", "data/interfaces/dynamic.json", "config/interfaces/dynamic.json"} {
+			if _, e := os.Stat(filepath.Join(snap.Dir, name)); e != nil {
+				t.Fatal(name, e)
+			}
+		}
+		verified := &backup.Verified{Dir: snap.Dir, Manifest: snap.Manifest}
+		if e := ValidateBackup(verified, false); e != nil {
+			t.Fatal("dynamic catalog backup rejected", e)
+		}
+		changed := c
+		changed.MTU = 1300
+		if e := vpninterface.WriteJSON(filepath.Join(snap.Dir, "data/interfaces/catalog.json"), []vpninterface.Config{changed}); e != nil {
+			t.Fatal(e)
+		}
+		if e := ValidateBackup(verified, false); e == nil {
+			t.Fatal("catalog differing from admin config accepted")
+		}
+		snap.Release()
+	}
+}
+
+func TestBackupRejectsVPNCatalogChangeAfterPrepare(t *testing.T) {
+	cfg := config(t)
+	if _, e := OpenStore(cfg.DataDir); e != nil {
+		t.Fatal(e)
+	}
+	p := NewBackupParticipant(cfg, nil).(*backupParticipant)
+	if e := p.Prepare(context.Background(), backup.Config); e != nil {
+		t.Fatal(e)
+	}
+	c := vpninterface.Config{ID: "late", Protocol: "wg", Namespace: "vpn-late", Interface: "wg0", Endpoint: "vpn.example:51820", Address: "10.8.0.1/24", DNS: "1.1.1.1", AllowedIPs: []string{"0.0.0.0/0"}, MTU: 1280}
+	store := vpninterface.NewStore(filepath.Join(cfg.DataDir, "interfaces"))
+	if e := store.Register(c, nil); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := p.Pin(context.Background(), backup.Config, t.TempDir()); e == nil {
+		t.Fatal("concurrent catalog update accepted")
 	}
 }
