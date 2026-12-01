@@ -41,8 +41,14 @@ Independent source review findings were fixed and rechecked: bundled worker inst
 
 The full repository-wide `go test ./...` is not a reported passing gate: this checkout includes unrelated desktop/platform and artifacts fixture packages. The affected Linux server suites above are the verified gate. ARM64 runtime, long-duration soak, arbitrary distribution/firewall combinations and physical power-loss testing are outside this evidence. Supported functional limits and recovery steps are in [vpn-interfaces.md](vpn-interfaces.md).
 
-## Test-host cleanup incident (open)
+## Test-host cleanup incident (resolved after user reboot)
 
 After the final passing acceptance run, Docker could not finish removing `quic-lab-systemd-acceptance` (container ID `e29f13ba76bbcf33593792ee0573efebbcf1da78fa62383885e18cdeea8a3a14`) on `debian13-root` / 192.168.5.214. Its agetty PID 2418077 is in uninterruptible sleep at `drm_modeset_lock`; container init PID 2417958 waits for PID-namespace teardown. Host PID 1 was observed in `console_lock`. The pre-test PID1 state was not recorded, so causation is not established.
 
-The VPN units and their owned network resources were stopped/cleaned by the passing harness before container removal. The remaining container/process requires host maintenance; no host reboot, Docker restart or console intervention was attempted. Logs are retained in the task workspace (`vpn-systemd-final.log`, `vpn-systemd-cleanup.log`) and `/tmp/quic-lab-systemd-acceptance/` on the test host. The future test image now masks getty/console and unrelated host-global boot services, but that image change has not been rerun. Do not treat privileged Docker as a security boundary; run this acceptance harness on a disposable VM.
+The VPN units and their owned network resources were stopped/cleaned by the passing harness before container removal. The user subsequently rebooted the host. A follow-up check confirmed normal PID1 sleep, no uninterruptible processes or failed units, and active quic-lab, Docker and k3s. The exited test container was then removed successfully. Cleanup is resolved; no further shared-host kernel/network tests were run. Logs are retained in the task workspace (`vpn-systemd-final.log`, `vpn-systemd-cleanup.log`) and `/tmp/quic-lab-systemd-acceptance/` on the test host. The Docker launcher has now been removed entirely. The acceptance harness requires an explicitly marked disposable VM and rejects containers. Do not treat privileged Docker as a security boundary.
+
+## Follow-up hardening
+
+CLI import tests reproduced the wrong-owner case: root could create private state inside a service-owned destination. Linux tests now confirm rejection before writing both for an existing destination and a missing child directory, successful preview/apply under the correct owner, digest mismatch rejection and no-overwrite behavior.
+
+Four non-mutating harness guard tests cover removal of the Docker launcher, refusal without a marker, refusal inside containers/on bare metal, and read-only detection of a marked VM. The new VM-only acceptance path has not yet been run on a newly provisioned disposable VM; historical systemd acceptance above must not be read as a new VM test run.

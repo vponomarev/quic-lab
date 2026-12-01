@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
-"""Real systemd lifecycle acceptance. ONLY inside a disposable Docker container.
+"""Real systemd acceptance ONLY on an explicitly prepared disposable Linux VM.
 
-Example: copy a release to /opt/quic-lab in a private privileged systemd Docker
-container (no host mounts, host PID/network/cgroup namespaces or published ports),
-then run python3 /opt/quic-lab/test-vpn-systemd.py. Requires systemd, python3,
-iproute2, iptables, procps, libnss-systemd and /dev/net/tun. Make the container's
-private /run tmpfs shared (mount --make-rshared /run) for credential propagation.
-Alternatively, on a Docker host run this script with --docker-release DIRECTORY;
-it builds the test image, runs with --network=none and removes its container. Uses synthetic RFC7748 test keys, not secrets.
+Copy a release and this script to /opt/quic-lab in the VM. Install systemd,
+python3, iproute2, iptables, procps, libnss-systemd and /dev/net/tun support.
+Provision /etc/quic-lab-test-vm containing 'quic-lab disposable acceptance VM'.
+The test changes system services and networking; never mark a shared host.
+There is deliberately no Docker launcher: containers share the host kernel.
+Uses synthetic RFC7748 keys. Destroy the disposable VM after testing.
 """
 import argparse
 import base64
@@ -18,8 +17,6 @@ import os
 from pathlib import Path
 import subprocess
 import time
-import tempfile
-import uuid
 
 ROOT = Path('/opt/quic-lab')
 DATA = Path('/var/lib/quic-lab/interfaces')
@@ -62,8 +59,9 @@ def configs():
                  transport=f'169.254.{241 + n}.0/30') for n, protocol in enumerate(('wg', 'awg'))]
 
 def setup(instances):
-    if not Path('/.dockerenv').exists() or Path('/proc/1/comm').read_text().strip() != 'systemd':
-        raise RuntimeError('Refusing to run outside disposable Docker with systemd PID 1')
+    require_disposable_vm()
+    if Path('/proc/1/comm').read_text().strip() != 'systemd':
+        raise RuntimeError('systemd must be PID 1 in the disposable VM')
     if ADMIN.exists() or DATA.exists():
         raise RuntimeError('Refusing to overwrite an existing installation; use a fresh container')
     DATA.mkdir(parents=True, mode=0o700)
@@ -79,42 +77,18 @@ def setup(instances):
         path.write_text(json.dumps(state))
         path.chmod(0o600)
 
-def docker_acceptance(release):
-    release = release.resolve()
-    if not (release / "quic-lab-vpn").is_file():
-        raise RuntimeError("A built Linux release directory is required")
-    container = "quic-lab-systemd-" + uuid.uuid4().hex[:12]
-    image = "quic-lab-systemd-acceptance:local"
-    with tempfile.TemporaryDirectory(prefix="quic-systemd-build-") as temporary:
-        Path(temporary, "Dockerfile").write_text("""FROM debian:13
-ENV container=docker
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends systemd systemd-sysv libnss-systemd dbus python3 iproute2 iptables procps ca-certificates && rm -rf /var/lib/apt/lists/*
-# Privileged systemd must never spawn a getty on host-exposed virtual consoles
-# or run boot-time host-global tuning/module loading in a test container.
-RUN systemctl mask getty.target getty@.service serial-getty@.service console-getty.service container-getty@.service systemd-vconsole-setup.service systemd-logind.service systemd-sysctl.service systemd-modules-load.service
-STOPSIGNAL SIGRTMIN+3
-CMD ["/sbin/init"]
-""")
-        run("docker", "build", "--progress=plain", "-t", image, temporary, timeout=300)
+def require_disposable_vm(marker=Path('/etc/quic-lab-test-vm')):
     try:
-        run("docker", "run", "-d", "--name", container, "--privileged", "--cgroupns=private",
-            "--network=none", "--tmpfs", "/run", "--tmpfs", "/run/lock", image, timeout=30)
-        for attempt in range(100):
-            if run("docker", "exec", container, "systemctl", "show", "--property=Version", check=False).returncode == 0:
-                break
-            time.sleep(0.1)
-        run("docker", "exec", container, "mount", "--make-rshared", "/run")
-        run("docker", "exec", container, "mkdir", "-p", "/opt/quic-lab")
-        run("docker", "cp", str(release) + "/.", container + ":/opt/quic-lab/")
-        run("docker", "cp", str(Path(__file__).resolve()), container + ":/opt/quic-lab/test-vpn-systemd.py")
-        print(run("docker", "exec", container, "python3", "/opt/quic-lab/test-vpn-systemd.py").stdout, end="")
-    finally:
-        try:
-            cleanup = run("docker", "rm", "-f", container, check=False, timeout=15)
-            if cleanup.returncode:
-                raise RuntimeError("Docker cleanup failed for test container " + container + ": " + cleanup.stderr)
-        except subprocess.TimeoutExpired:
-            print("Docker cleanup timed out; inspect only this test container: " + container, flush=True)
+        if marker.read_text() != 'quic-lab disposable acceptance VM\n':
+            raise RuntimeError('Invalid disposable VM marker')
+    except OSError as error:
+        raise RuntimeError('Refusing to run without an explicitly provisioned disposable VM marker') from error
+    if os.geteuid() != 0:
+        raise RuntimeError('Acceptance requires root inside a disposable VM')
+    if run('systemd-detect-virt', '--container', '--quiet', check=False).returncode == 0:
+        raise RuntimeError('Container acceptance is disabled; use a disposable VM')
+    if run('systemd-detect-virt', '--vm', '--quiet', check=False).returncode != 0:
+        raise RuntimeError('No supported virtual machine detected')
 
 
 def protected_legacy_egress(instance):
@@ -274,11 +248,8 @@ def main():
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--docker-release', type=Path)
-    args = parser.parse_args()
-    if args.docker_release:
-        docker_acceptance(args.docker_release)
-        raise SystemExit(0)
+    parser.parse_args()
+    require_disposable_vm()
     try:
         main()
     except BaseException:

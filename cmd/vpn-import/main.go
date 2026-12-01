@@ -49,6 +49,9 @@ func run() error {
 		if subtle.ConstantTimeCompare([]byte(*expected), []byte(result.Summary.Digest)) != 1 {
 			return errors.New("preview digest mismatch; review source and config again")
 		}
+		if e = validateDestinationOwner(*dataDir); e != nil {
+			return e
+		}
 		if e = vpninterface.NewStore(*dataDir).CreateState(result.Config, result.State); e != nil {
 			return errors.New("cannot create imported state; destination may already exist")
 		}

@@ -56,7 +56,22 @@ Preview показывает сводку без секретов и не мен
   --data-dir /var/lib/quic-lab/interfaces --apply --expect-digest REVIEWED_DIGEST
 ```
 
-`instance.json` содержит один объект Config из примера, не обёртку `vpn_interfaces`. CLI создаёт только state: объявите тот же Config в admin.json или каталоге перед установкой. Выполняйте импорт от владельца хранилища; root-created файл 0600 нужно передать текущему пользователю quic-lab до запуска worker. Исходный JSON и backup содержат приватные ключи — храните их с закрытыми правами.
+`instance.json` содержит один объект Config из примера, не обёртку `vpn_interfaces`. CLI создаёт только state: объявите тот же Config в admin.json или каталоге перед установкой. CLI проверяет владельца существующего каталога (или ближайшего существующего родителя) до записи и отказывается создавать ключи от другого UID. Выполняйте импорт от владельца хранилища. Для DynamicUser удобнее импорт из панели; обычный `sudo -u quic-lab` может не иметь доступа к StateDirectory за `/var/lib/private`. Исходный JSON и backup содержат приватные ключи — храните их с закрытыми правами.
+
+Для CLI с DynamicUser запускайте отдельный systemd unit с теми же StateDirectory и передавайте исходники через credentials. После размещения бинарника из архива в `/opt/quic-lab/quic-lab-vpn-import` (root:root, 0755), preview можно выполнить так:
+
+```sh
+systemd-run --wait --pipe --collect \
+  --property=User=quic-lab --property=DynamicUser=yes \
+  --property='StateDirectory=quic-lab quic-lab-control' \
+  --property=LoadCredential=source.json:/secure/wg0.json \
+  --property=LoadCredential=instance.json:/secure/instance.json \
+  /bin/sh -c 'exec /opt/quic-lab/quic-lab-vpn-import \
+    --source "$CREDENTIALS_DIRECTORY/source.json" \
+    --config "$CREDENTIALS_DIRECTORY/instance.json"'
+```
+
+Для применения добавьте к команде импортера `--data-dir /var/lib/quic-lab/interfaces --apply --expect-digest REVIEWED_DIGEST`. Не меняйте UID владельца общего StateDirectory вручную.
 
 ## Изоляция, восстановление и обновление
 
@@ -97,4 +112,8 @@ go vet ./internal/vpninterface ./internal/admin ./cmd/vpn-interface ./cmd/vpn-im
 
 Linux live-тесты запускайте только в отдельном network+mount namespace с приватными `/run/netns` и `/run/quic-lab-vpn`. `QUIC_LAB_VPN_NET_TEST=1`, `QUIC_LAB_VPN_HELPER` — helper, `QUIC_LAB_VPN_WORKER` — worker. Опциональный `QUIC_LAB_WG_TOOL` включает проверку обычного kernel WireGuard через опубликованный UDP DNAT. `QUIC_LAB_VPN_LOAD_TEST=1` включает 24 peers, параллельные TCP/UDP echo, отзыв доступа и перезапуск с исходными ключами; стандартное окно нагрузки 30 секунд (`QUIC_LAB_VPN_LOAD_DURATION`, 5s..2m). Это функциональный stability smoke test, не benchmark пропускной способности.
 
-`scripts/test-vpn-systemd.py` предназначен исключительно для одноразового изолированного Linux/systemd окружения; он устанавливает тестовые units и данные. Не запускайте его на рабочем или общем VPN-хосте: используйте одноразовую VM. Privileged Docker не является границей безопасности для устройств ядра хоста. См. [протокол проверок и незавершённую очистку тестового хоста](vpn-interfaces-verification.md).
+`scripts/test-vpn-systemd.py` предназначен исключительно для одноразовой Linux VM с systemd. Privileged Docker больше не запускается: контейнер не изолирует ядро и устройства хоста. Сценарий требует root, обнаруженную VM вне контейнера и заранее подготовленный файл `/etc/quic-lab-test-vm` с единственной строкой `quic-lab disposable acceptance VM` и переводом строки. Никогда не создавайте этот маркер на общем или рабочем сервере.
+
+На чистой одноразовой VM установите systemd, Python 3, iproute2, iptables, procps, libnss-systemd; поместите распакованный релиз и тестовый скрипт в `/opt/quic-lab`, подготовьте маркер и запустите `python3 /opt/quic-lab/test-vpn-systemd.py`. После испытаний удалите VM. Защита от случайного запуска проверяется без изменения системы командой `python3 scripts/test-vpn-systemd-guard.py`.
+
+[Протокол проверок](vpn-interfaces-verification.md) отдельно отмечает исторические контейнерные испытания и границы текущей проверки VM-сценария.
