@@ -34,6 +34,31 @@ class VpnDashboardEventsTest {
         event("""{"event":"reconnecting"}""", 5000)
         assertFalse(bridge.dashboards(5000).single().state.contains("Туннель работает"))
     }
+    @Test fun activeTunnelProofAndInlineRttForEveryTransport() {
+        for (transport in listOf("quic", "https", "awg", "vless")) {
+            val bridge = VpnDashboardEventStore()
+            bridge.beginRun("run", mapOf("exit" to "Exit"))
+            fun event(raw: String, at: Long) { bridge.record("run", "exit", 1, JSONObject(raw), at) }
+            event("""{"event":"connected","transport":"$transport","path_id":"active"}""", 1000)
+            assertFalse(bridge.dashboards(1000).single().state.contains("Туннель работает"))
+            event("""{"event":"echo","path_id":"active","rtt_ms":24}""", 2000)
+            val text = VpnDashboardText.card(bridge.dashboards(2000).single(), "Exit", 2000, 1000, "")
+            assertTrue("$transport: $text", text.contains("Туннель работает (RTT: 24.0 мс)"))
+            assertFalse(bridge.dashboards(33001).single().state.contains("Туннель работает"))
+            event("""{"event":"health","path_id":"active"}""", 34000)
+            assertTrue(VpnDashboardText.card(bridge.dashboards(34000).single(), "Exit", 34000, 0, "")
+                .contains("Туннель работает (RTT: выключен)"))
+            event("""{"event":"probe_unavailable","path_id":"active"}""", 35000)
+            assertFalse(bridge.dashboards(35000).single().state.contains("Туннель работает"))
+        }
+    }
+    @Test fun standbyEchoCannotConfirmActiveTunnel() {
+        val bridge = VpnDashboardEventStore()
+        bridge.beginRun("run", mapOf("exit" to "Exit"))
+        bridge.record("run", "exit", 1, JSONObject("""{"event":"connected","path_id":"active"}"""), 1000)
+        bridge.record("run", "exit", 1, JSONObject("""{"event":"echo","path_id":"standby","rtt_ms":24}"""), 2000)
+        assertFalse(bridge.dashboards(2000).single().state.contains("Туннель работает"))
+    }
     @Test fun physicalNetworkChangeCannotReusePreviousLatency() {
         val bridge = VpnDashboardEventStore()
         bridge.beginRun("run", mapOf("exit" to "Exit"))

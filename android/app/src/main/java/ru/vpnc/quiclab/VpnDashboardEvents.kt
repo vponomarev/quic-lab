@@ -9,6 +9,7 @@ internal class VpnDashboardEventStore {
     private class Exit(val id: String) {
         var generation = 0L
         var state = "Ожидаем подключения"
+        var confirmedAt: Long? = null
         var vless: VlessConnectionStatus? = null
         var stopped = false
         var connection = ""
@@ -27,7 +28,7 @@ internal class VpnDashboardEventStore {
         var txRate = 0.0
         var trafficAt = 0L
         var capturedAt = 0L
-        fun clearPathMetrics() { activePath = null; paths.clear(); samples.clear(); pathGenerations.clear(); ip = null }
+        fun clearPathMetrics() { confirmedAt = null; activePath = null; paths.clear(); samples.clear(); pathGenerations.clear(); ip = null }
     }
     @Volatile var runId: String? = null
         private set
@@ -93,20 +94,32 @@ internal class VpnDashboardEventStore {
             "traffic" -> return false // The router is the authoritative application-byte counter.
             "connected", "path_switched" -> {
                 exit.activePath = pathId; exit.paths[pathId] = path().copy(state = "Активен")
-                exit.state = "Подключён"
+                exit.state = "Подключён"; exit.confirmedAt = null
             }
             "active_network" -> {
                 val current = path()
                 exit.activePath = pathId
                 val network = event.optString("network").ifBlank { event.optString("detail") }
                 val changed = VpnDashboardText.network(current.network) != VpnDashboardText.network(network)
-                if (changed) exit.samples.remove(pathId)
+                if (changed) {
+                    exit.samples.remove(pathId); exit.confirmedAt = null
+                    if (exit.state == "Туннель работает") exit.state = "Подключён"
+                }
                 exit.paths[pathId] = if (changed) current.copy(network = network, rttMs = null, jitterMs = null, measuredAtMs = 0)
                     else current.copy(network = network)
+            }
+            "health" -> if (exit.activePath != null && pathId == exit.activePath) {
+                exit.state = "Туннель работает"; exit.confirmedAt = nowMs
+            }
+            "probe_unavailable" -> if (exit.activePath != null && pathId == exit.activePath) {
+                exit.state = "Туннель: нет свежего подтверждения"; exit.confirmedAt = null
             }
             "echo" -> {
                 val value = event.optDouble("rtt_ms", Double.NaN)
                 if (!value.isFinite() || value < 0) return false
+                if (exit.activePath != null && pathId == exit.activePath) {
+                    exit.state = "Туннель работает"; exit.confirmedAt = nowMs
+                }
                 val history = exit.samples.getOrPut(pathId) { ArrayDeque() }
                 history.addLast(Rtt(nowMs, value))
                 while (history.isNotEmpty() && history.first().at < nowMs - 15_000) history.removeFirst()
@@ -172,7 +185,10 @@ internal class VpnDashboardEventStore {
             path.copy(jitterMs = jitter)
         }
         val freshTraffic = !exit.stopped && exit.trafficAt > 0 && nowMs - exit.trafficAt <= 3500
-        return ExitSnapshot(exit.id, exit.generation, exit.vless?.label(nowMs) ?: exit.state, exit.activePath, paths,
+        val state = if (exit.state == "Туннель работает" &&
+            exit.confirmedAt?.let { nowMs >= it && nowMs - it <= 30_000 } != true)
+            "Туннель: нет свежего подтверждения" else exit.state
+        return ExitSnapshot(exit.id, exit.generation, exit.vless?.label(nowMs) ?: state, exit.activePath, paths,
             exit.generationRx, exit.generationTx, if (freshTraffic) exit.rxRate else 0.0,
             if (freshTraffic) exit.txRate else 0.0, exit.ip, runId.orEmpty(), nowMs)
     }

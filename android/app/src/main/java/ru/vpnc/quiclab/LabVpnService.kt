@@ -424,8 +424,12 @@ class LabVpnService : VpnService() {
         fun healthFresh(now: Long) = lastHealth > 0 && now-lastHealth < maxOf(15000L,rttInterval*4)
         fun rttLabel(now: Long) = if(!rttEnabled) "выключен" else if(rttFresh(now)) "%.0f мс".format(rtt) else "—"
 
-        @Synchronized fun statusLabel(now: Long = android.os.SystemClock.elapsedRealtime()) =
-            VpnDashboardText.tunnelStatus(status, rttLabel(now))
+        @Synchronized fun statusLabel(now: Long = android.os.SystemClock.elapsedRealtime()): String {
+            val current = vlessStatus?.label(now) ?: status
+            val checked = if (current.startsWith("Туннель работает") && !healthFresh(now))
+                "Туннель: нет свежего подтверждения" else current
+            return VpnDashboardText.tunnelStatus(checked, rttLabel(now))
+        }
 
         private var trafficAt = 0L
         private var stats = TransportStats()
@@ -496,7 +500,7 @@ class LabVpnService : VpnService() {
             if(kind=="active_network") network=e.optString("detail")
             if(kind in listOf("active_network","path_switched","network_lost")) lastTransition=now
             if (kind == "echo") {
-                if (transport == "awg") status = "Туннель работает"
+                if (vlessStatus == null) status = "Туннель работает"
                 lastEcho=now
                 lastHealth=now
                 rtt = e.optDouble("rtt_ms")
