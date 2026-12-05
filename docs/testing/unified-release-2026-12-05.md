@@ -41,3 +41,18 @@ unsigned. No fresh Windows install or live VPN test was performed.
 Five binary artifacts, release-manifest.json and SHA256SUMS.txt on GitHub.
 The site update changes only the APK and its version/hash metadata, with backup
 and rollback; runtime server deployment and client migration are separate tasks.
+
+## Publication results
+
+GitHub prerelease v0.9.5-pre.17 is public with all seven assets; GitHub SHA256
+and byte counts match the local files. Immutable tag: 2dca32232953e5d72e5e366e368f3879dc2a1c0e.
+Both main and codex/server-exits were advanced without force.
+
+The site now reports Android code 82 / 0.9.5-pre.17. Independent public download
+verified 60,819,385 bytes with SHA256
+1701e510cacc4ce8dfaa3cc31062c414bf48733879d25208896a890c7c858f15,
+matching the GitHub release asset and public metadata.
+All four services are active/running with NRestarts=0; AWG, transit and VLESS
+PIDs did not change. The main service restarted to load metadata.
+Rollback copies are retained at /opt/quic-lab/rollback/apk-pre17-20261205.
+No runtime server binary, routing setting or client profile was changed.
