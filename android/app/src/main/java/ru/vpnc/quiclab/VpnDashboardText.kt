@@ -5,6 +5,11 @@ import org.json.JSONObject
 
 /** Stateless presentation: policy changes do not reset counters or manufacture samples. */
 internal object VpnDashboardText {
+    fun tunnelStatus(state: String, latency: String): String =
+        if (state.startsWith("Туннель работает"))
+            state.replaceFirst("Туннель работает", "Туннель работает (RTT: ${latency.removePrefix("RTT ")})")
+        else state
+
     private fun number(value: Double) = String.format(Locale.US, "%.1f", value)
     fun bytes(value: Long): String = bytes(value.toDouble())
     fun bytes(value: Double): String = when {
@@ -37,7 +42,7 @@ internal object VpnDashboardText {
             "${profile(it.profileId)} · ${network(it.network)}: ${it.state} · RTT ${latency(it, now, interval)}"
         }
         return buildString {
-            append("$name · ${exit.state}\n")
+            append("$name · ${tunnelStatus(exit.state, latency(path, now, interval))}\n")
             append("RX ↓ ${bytes(exit.rxBps)}/с    TX ↑ ${bytes(exit.txBps)}/с\n")
             append("За запуск: ↓ ${bytes(exit.rxTotalBytes)}    ↑ ${bytes(exit.txTotalBytes)}\n")
             append("Активный путь: $active\nRTT: ${latency(path, now, interval)}\n")

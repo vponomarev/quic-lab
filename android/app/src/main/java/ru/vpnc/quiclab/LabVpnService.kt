@@ -424,6 +424,9 @@ class LabVpnService : VpnService() {
         fun healthFresh(now: Long) = lastHealth > 0 && now-lastHealth < maxOf(15000L,rttInterval*4)
         fun rttLabel(now: Long) = if(!rttEnabled) "выключен" else if(rttFresh(now)) "%.0f мс".format(rtt) else "—"
 
+        @Synchronized fun statusLabel(now: Long = android.os.SystemClock.elapsedRealtime()) =
+            VpnDashboardText.tunnelStatus(status, rttLabel(now))
+
         private var trafficAt = 0L
         private var stats = TransportStats()
         private val events = ArrayDeque<String>()
@@ -443,7 +446,8 @@ class LabVpnService : VpnService() {
             val rateFresh = trafficAt > 0 && now - trafficAt < 3500
             val rate = vpnTrafficRate(if(rateFresh) txRate else 0.0, if(rateFresh) rxRate else 0.0)
             val latency = "RTT ${rttLabel(now)}"
-            val state = if(lastEcho > 0 && !fresh) "Нет свежих ответов · $status" else status
+            val label = statusLabel(now)
+            val state = if(lastEcho > 0 && !fresh) "Нет свежих ответов · $label" else label
             return VpnNotificationContent(
                 "${vpnNetworkLabel(network)} В· ${transport.uppercase()}",
                 "$rate В· $latency",
@@ -492,7 +496,7 @@ class LabVpnService : VpnService() {
             if(kind=="active_network") network=e.optString("detail")
             if(kind in listOf("active_network","path_switched","network_lost")) lastTransition=now
             if (kind == "echo") {
-                if (transport == "awg") status = "AmneziaWG · ICMP endpoint отвечает"
+                if (transport == "awg") status = "Туннель работает"
                 lastEcho=now
                 lastHealth=now
                 rtt = e.optDouble("rtt_ms")
@@ -508,7 +512,7 @@ class LabVpnService : VpnService() {
                     "connected" -> "Туннель подключён"
                     "disconnected" -> "Туннель разорван"
                     "reconnecting" -> "Восстанавливаем VPN…"
-                    "active_network" -> "Работает через $detail"
+                    "active_network" -> "Туннель работает через $detail"
                     "operation_failed" -> "Ошибка: $detail"
                     else -> status
                 }

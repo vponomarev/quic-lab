@@ -505,7 +505,7 @@ class StandaloneEchoActivity : Activity() {
                 val exitStatus=if(LabVpnService.active && LabVpnService.lastHealth>0 && !LabVpnService.healthFresh(time)) "Нет свежих ответов туннеля" else LabVpnService.exitState
                 vpnExit.text="Exit IPv4: ${if(LabVpnService.exitState == "Проверка недоступна") "Недоступен" else LabVpnService.exitIP.ifBlank { "Недоступен" }}\n$exitStatus$age"
                 vpnTraffic.text="TX ↑ ${size(LabVpnService.txRate)}/с    RX ↓ ${size(LabVpnService.rxRate)}/с\nВсего: ↑ ${size(LabVpnService.txBytes.toDouble())}    ↓ ${size(LabVpnService.rxBytes.toDouble())}"
-                banner.text=if(LabVpnService.active && !LabVpnService.healthFresh(time)) "VPN · ждём ответы" else LabVpnService.status
+                banner.text=if(LabVpnService.active && !LabVpnService.healthFresh(time)) "VPN · ждём ответы" else LabVpnService.statusLabel()
                 reserveView.text=if(LabVpnService.rttEnabled) "RTT: каждые ${LabVpnService.rttInterval/1000} с · $transport · ${LabVpnService.network}" else "RTT выключен · контроль связи: 5 с · $transport"
                 LabVpnService.bondSnapshot?.let { snap ->
                     val paths=snap.optJSONArray("paths")
@@ -527,7 +527,7 @@ class StandaloneEchoActivity : Activity() {
                 if(LabVpnService.multipleMode) {
                     vpnMetrics.text=MultipleVpnState.summary()
                     vpnTraffic.text="Статистика показана отдельно для каждого профиля"
-                    banner.text=LabVpnService.status
+                    banner.text=LabVpnService.statusLabel()
                     reserveView.text="Multiple · управление профилями в настройках VPN"
                 }
                 if(vpnChartSession!=LabVpnService.startedAt) { chart.clear(); vpnChartSession=LabVpnService.startedAt }

@@ -166,7 +166,7 @@ class MultipleVpnActivity : Activity() {
                         render()
                         return
                     }
-                    status.text = LabVpnService.status + "\n\n" + MultipleVpnState.summary()
+                    status.text = LabVpnService.statusLabel() + "\n\n" + MultipleVpnState.summary()
                     handler.postDelayed(this, 1000)
                 }
             }

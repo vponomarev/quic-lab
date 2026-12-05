@@ -30,6 +30,7 @@ internal class VlessConnectionStatus {
     }
     fun label(now: Long): String {
         val proof = if (verifiedAt?.let { now - it > 30_000 } == true) "нет свежего подтверждения" else tunnel
-        return "TCP до сервера: $tcp\nПередача через VPN: $proof"
+        return if (proof == "подтверждена") "Туннель работает\nTCP до сервера: $tcp"
+        else "TCP до сервера: $tcp\nПередача через VPN: $proof"
     }
 }

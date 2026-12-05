@@ -120,7 +120,7 @@ class VpnActivity:Activity() {
   val card=ui.card(content);card.addView(ui.text("Проверка связи",18f,true));card.addView(ui.text("Echo проверяет передачу данных через выход. Самостоятельное сравнение транспортов доступно внутри диагностики."))
   ui.add(card,ui.button("Echo · диагностика сетей"){startActivity(Intent(this,EchoActivity::class.java))})
   val journals=ui.card(content);journals.addView(ui.text("Журналы и отправка",18f,true))
-  ui.add(journals,ui.button("Экспорт отчёта"){Diagnostics.preview(this,"VPN: ${LabVpnService.status}")})
+  ui.add(journals,ui.button("Экспорт отчёта"){Diagnostics.preview(this,"VPN: ${LabVpnService.statusLabel()}")})
   ui.add(journals,ui.button("Диагностика и отправка журналов"){startActivity(Intent(this,DiagnosticsSettingsActivity::class.java))})
   val events=ui.card(content);events.addView(ui.text("Последние события",18f,true));logs=ui.text("");events.addView(logs)
  }
@@ -171,7 +171,7 @@ class VpnActivity:Activity() {
   refreshUpdateStatus()
   updateButton.visibility=if(ApplicationUpdates.newer(this))android.view.View.VISIBLE else android.view.View.GONE
 
-  setText(status,if(!LabVpnService.active)"Отключено" else LabVpnService.status)
+  setText(status,if(!LabVpnService.active)"Отключено" else LabVpnService.statusLabel())
   setText(control,if(LabVpnService.active)"Отключить" else "Подключить")
   setText(budget,VpnDashboardText.budget(VpnDashboardEvents.budget()))
   setText(logs,LabVpnService.log())
