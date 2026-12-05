@@ -467,9 +467,9 @@ class ReleaseArchiveTests(unittest.TestCase):
             (root / 'scripts').mkdir()
             builder = Path(__file__).with_name('build-server-release.py')
             (root / 'scripts/build-server-release.py').write_bytes(builder.read_bytes())
-            for name in ('install-transit.py', 'transit-network.py', 'install-awg.py', 'awg-network.py', 'install-server.py', 'reload-certificate.py', 'publish-apk.sh'):
+            for name in ('install-transit.py', 'transit-network.py', 'install-awg.py', 'awg-network.py', 'install-server.py', 'reload-certificate.py', 'publish-apk.sh', 'vpn-control.py', 'install-vpn-control.py', 'vpn-network.py', 'install-vpn-interface.py'):
                 (root / 'scripts' / name).write_text('fixture\n')
-            for folder, names in [('docs', ('install-server.md', 'phase1-upgrade.md', 'server-config.md', 'server-backup.md', 'mdm-standalone.md', 'client-diagnostics.md', 'wireshark-capture.md', 'vless-server.md', 'vless-compatibility.md', 'unified-ingress.md')), ('deploy', ('quic-lab.service', 'quic-lab-public.service')), ('examples', ('server.json',))]:
+            for folder, names in [('docs', ('install-server.md', 'phase1-upgrade.md', 'server-config.md', 'server-backup.md', 'mdm-standalone.md', 'client-diagnostics.md', 'wireshark-capture.md', 'vless-server.md', 'vless-compatibility.md', 'unified-ingress.md', 'vpn-interfaces.md', 'vpn-interfaces-verification.md')), ('deploy', ('quic-lab.service', 'quic-lab-public.service')), ('examples', ('server.json',))]:
                 (root / folder).mkdir()
                 for name in names: (root / folder / name).write_text('fixture\n')
             (root / 'THIRD_PARTY_NOTICES.md').write_text('fixture\n')
@@ -485,6 +485,13 @@ class ReleaseArchiveTests(unittest.TestCase):
                 self.assertIn('quic-lab-server-packaging-test-linux-amd64/unified-ingress.md', tar.getnames())
                 self.assertEqual(tar.getmember(name).mode, 0o755)
                 self.assertEqual(tar.extractfile(name).read(), b'ELF\r\n./cmd/vless-server')
+                for binary, command in (('quic-lab-vpn', 'vpn-interface'), ('quic-lab-vpn-import', 'vpn-import')):
+                    member = 'quic-lab-server-packaging-test-linux-amd64/' + binary
+                    self.assertEqual(tar.getmember(member).mode, 0o755)
+                    self.assertEqual(tar.extractfile(member).read(), b'ELF\r\n./cmd/' + command.encode())
+                for script in ('vpn-control.py', 'install-vpn-control.py', 'vpn-network.py', 'install-vpn-interface.py'):
+                    self.assertEqual(tar.getmember('quic-lab-server-packaging-test-linux-amd64/' + script).mode, 0o755)
+
 
 
 class UnifiedIngressTests(unittest.TestCase):
