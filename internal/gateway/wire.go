@@ -18,8 +18,8 @@ import (
 const ALPN = "quic-lab-gateway/1"
 const MaxFlows = 128
 
-// Both endpoints must allow quiet periods. Foreground echoes and normal data
-// refresh the 90s idle timeout before a transport ping is necessary.
+// VPNKeepAlive sets the QUIC idle ping and the periodic HTTPS smux NOP
+// interval on both endpoints. Only QUIC suppresses pings during traffic.
 const VPNKeepAlive = 30 * time.Second
 
 // Stream preserves TCP half-close for both QUIC and smux.
@@ -106,8 +106,8 @@ func MuxConfig() *smux.Config {
 	c.Version = 2
 	c.MaxReceiveBuffer = 4 << 20
 	c.MaxStreamBuffer = 128 << 10
-	c.KeepAliveInterval = 2 * time.Second
-	c.KeepAliveTimeout = 15 * time.Second
+	c.KeepAliveInterval = VPNKeepAlive
+	c.KeepAliveTimeout = 3 * VPNKeepAlive
 	return c
 }
 
