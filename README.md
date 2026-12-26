@@ -6,10 +6,10 @@
 использования как IPv4 VPN. Android 11+ (API 30), ARM64 и x86_64.
 Интерфейс на русском языке.
 
-**Предварительный релиз v0.9.5-pre.15:** Android APK, Linux-клиент с Go GUI,
+**Предварительный релиз v0.9.5-pre.18:** Android APK, Linux-клиент с Go GUI,
 Windows-установщик и Linux-сервер для amd64/arm64.
-[Скачать](https://github.com/vponomarev/quic-lab/releases/tag/v0.9.5-pre.15) ·
-[Состав и проверки](docs/release-0.9.5-pre.15.md) · [Конфигурация сервера](docs/server-config.md).
+[Скачать](https://github.com/vponomarev/quic-lab/releases/tag/v0.9.5-pre.18) ·
+[Состав и проверки](docs/release-0.9.5-pre.18.md) · [Конфигурация сервера](docs/server-config.md).
 
 Echo и VPN сосуществуют в одном приложении и на одном сервере.
 [Состав вехи и проверки](docs/milestone-v0.7.0.md) ·

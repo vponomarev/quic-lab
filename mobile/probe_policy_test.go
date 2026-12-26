@@ -2,10 +2,31 @@ package mobile
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"testing"
 	"time"
 )
+
+func TestVPNIdleTraffic(t *testing.T) {
+	vpn := &Client{gatewayTLS: &tls.Config{}}
+	cfg := vpn.quicConfig()
+	if cfg.KeepAlivePeriod < 25*time.Second || cfg.KeepAlivePeriod > 30*time.Second || cfg.MaxIdleTimeout < 3*cfg.KeepAlivePeriod {
+		t.Errorf("VPN keepalive %v, timeout %v", cfg.KeepAlivePeriod, cfg.MaxIdleTimeout)
+	}
+	if (&Client{}).quicConfig().KeepAlivePeriod != 2*time.Second {
+		t.Error("standalone echo changed")
+	}
+	g := NewGateway(nil)
+	g.SetRTT(false, 25000)
+	if on, d, _ := g.probes.snapshot(time.Second); on || d != 25*time.Second {
+		t.Errorf("background health interval %v, enabled %v", d, on)
+	}
+	g.SetRTT(true, 1000)
+	if on, d, _ := g.probes.snapshot(time.Second); !on || d != time.Second {
+		t.Error("foreground RTT did not resume")
+	}
+}
 
 func TestEchoCadenceUnaffected(t *testing.T) {
 	for _, p := range []*probePolicy{nil, {}} {

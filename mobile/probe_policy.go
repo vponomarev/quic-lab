@@ -18,11 +18,12 @@ type probePolicy struct {
 func (p *probePolicy) set(enabled bool, interval time.Duration) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if interval < time.Second {
-		interval = time.Second
-	}
-	if interval > 5*time.Second {
-		interval = 5 * time.Second
+	if enabled {
+		interval = min(max(interval, time.Second), 5*time.Second)
+	} else {
+		// Existing callers request the 5s watchdog. A sleeping VPN can
+		// explicitly opt into the longer health interval.
+		interval = min(max(interval, 5*time.Second), 25*time.Second)
 	}
 	if p.configured && p.enabled == enabled && p.interval == interval {
 		return
@@ -45,10 +46,7 @@ func (p *probePolicy) snapshot(fallback time.Duration) (bool, time.Duration, <-c
 	if !p.configured {
 		return true, fallback, p.changed
 	}
-	if !p.enabled {
-		return false, 5 * time.Second, p.changed
-	}
-	return true, p.interval, p.changed
+	return p.enabled, p.interval, p.changed
 }
 func (p *probePolicy) enabledNow() bool { enabled, _, _ := p.snapshot(time.Second); return enabled }
 

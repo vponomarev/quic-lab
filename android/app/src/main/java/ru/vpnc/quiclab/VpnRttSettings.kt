@@ -8,8 +8,7 @@ internal object VpnRttSettings {
     val values = longArrayOf(0, 1000, 5000)
     val labels = arrayOf("Выключено", "Каждую секунду", "Каждые 5 секунд")
     fun preferences(context: Context) = MdmConfiguration.preferences(context,"vpn_rtt")
-    fun interval(context: Context): Long {
-        val on = context.getSystemService(PowerManager::class.java).isInteractive
+    fun interval(context: Context, on: Boolean = context.getSystemService(PowerManager::class.java).isInteractive): Long {
         val value = preferences(context).getLong(if (on) "screen_on" else "screen_off", if (on) 1000 else 0)
         return if (value in values) value else if (on) 1000 else 0
     }

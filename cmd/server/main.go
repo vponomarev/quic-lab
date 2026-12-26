@@ -320,7 +320,7 @@ func main() {
 		if *gatewayQUIC != "" {
 			var ql gateway.QUICListener
 			qt := servertls.AllowServerNames(mtls, *tlsHost, opts.VPNSNINames)
-			qc := &quic.Config{EnableDatagrams: true, MaxIdleTimeout: 90 * time.Second, KeepAlivePeriod: 2 * time.Second, MaxIncomingStreams: gateway.MaxIncomingStreams, MaxIncomingUniStreams: -1}
+			qc := &quic.Config{EnableDatagrams: true, MaxIdleTimeout: 90 * time.Second, KeepAlivePeriod: gateway.VPNKeepAlive, MaxIncomingStreams: gateway.MaxIncomingStreams, MaxIncomingUniStreams: -1}
 			if *addr == *gatewayQUIC {
 				shared, listenErr := newSharedQUICListener(ctx, *addr, echoTLS, qt, qc)
 				if listenErr != nil {

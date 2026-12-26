@@ -293,7 +293,8 @@ internal class VpnSession(
     }
     private var alive = false
     private var reconnectRequired = false
-    @Volatile private var lastReplyAt = 0L
+    private val timing = VpnTiming(SystemClock::elapsedRealtime, SystemClock::uptimeMillis)
+    private var interactive = true
     @Volatile private var activeNetwork: Network? = null
     fun probeNetwork():Network?=activeNetwork
     private var activeKind = WIFI
@@ -317,18 +318,19 @@ internal class VpnSession(
     private val rttListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> submit { refreshRTT() } }
     private fun refreshRTT() {
         val context = service ?: return // Echo retains its independent cadence.
-        val mode = VpnRttSettings.interval(context)
-        if (mode == rttMode) return
+        interactive = context.getSystemService(android.os.PowerManager::class.java).isInteractive
+        val mode = VpnRttSettings.interval(context, interactive)
+        val interval = timing.interval(mode, interactive, isVLESS, isBond)
+        if (mode == rttMode && interval == intervalMS) return
         rttMode = mode
-        intervalMS = if (isVLESS || mode == 0L) 5000 else mode
+        intervalMS = interval
         client?.setRTT(mode > 0, intervalMS)
         demuxRuntime?.setRTT(mode > 0, intervalMS)
         // Allow the first scheduled health reply before evaluating a stall.
-        lastEchoAt = now(); lastReplyAt = now()
+        timing.start()
         output(JSONObject().put("event", "rtt_policy").put("enabled", mode > 0).put("interval_ms", intervalMS))
     }
     @Volatile private var awgPingSeen = false
-    @Volatile private var lastEchoAt = 0L
     @Volatile private var smoothedRTT = 100.0
     @Volatile private var standbyRTT = 0.0
 
@@ -442,9 +444,8 @@ internal class VpnSession(
                     alive = true
                     if(vlessGroup!=null)groupEvent("started")
                     reconnectRequired = false
-                    lastReplyAt = now()
+                    timing.start()
                     if (service == null) intervalMS = if (isVLESS) 5000 else if (isAWG) 1000 else interval
-                    lastEchoAt = now()
                     lastSwitchAt = now()
                     smoothedRTT = 100.0
                     activeKind = kind
@@ -467,9 +468,9 @@ internal class VpnSession(
                 val kind = e.optString("event")
                 if (kind in listOf("echo", "health")) {
                     if (isAWG) awgPingSeen = true
-                    lastEchoAt = now(); lastReplyAt = lastEchoAt
+                    timing.reply()
                     if (e.has("rtt_ms")) smoothedRTT = smoothedRTT * 0.875 + e.optDouble("rtt_ms",100.0) * 0.125
-                    if (groupToken != null) { mixedGroup?.healthy(groupToken,lastEchoAt); groupEvent("healthy") }
+                    if (groupToken != null) { mixedGroup?.healthy(groupToken,now()); groupEvent("healthy") }
                 }
                 if (kind == "standby_ready") standbyRTT = e.optDouble("probe_ms")
                 output(e)
@@ -534,7 +535,7 @@ internal class VpnSession(
                 selected(network,kind)
                 reconnectRequired = false; awgPingSeen = false
                 preparedNetwork = null; preparedAt = 0; readySince.clear()
-                lastEchoAt = now(); lastReplyAt = lastEchoAt; lastSwitchAt = now(); nextExitCheckAt = 0
+                timing.start(); lastSwitchAt = now()
                 smoothedRTT = 100.0; standbyRTT = 0.0; nextProbeAt = now()+500
                 rttMode = -1; refreshRTT()
                 if (service == null) intervalMS = if (isVLESS) 5000 else if (isAWG) 1000 else 50
@@ -609,11 +610,11 @@ internal class VpnSession(
                 if(closed || token!=epoch)return
                 val e=JSONObject(eventJSON)
                 routeExitEcho(e)
-                if(e.optString("event") in listOf("echo","health")) {lastEchoAt=now();lastReplyAt=lastEchoAt}
+                if(e.optString("event") in listOf("echo","health")) submit { if(token==epoch) timing.reply() }
                 output(e)
                 if(e.optString("event") in listOf("connected","session_rotated")) submit {
                     if(token!=epoch)return@submit
-                    nextExitCheckAt=0;lastEchoAt=now();lastReplyAt=lastEchoAt
+                    timing.start()
                     if(e.optString("event")!="connected")return@submit
                     val active=if(e.optString("network")=="cell") CELLULAR else WIFI
                     networks[active]?.let {n->activeKind=active;activeNetwork=n;selected(n,active);event("active_network",label(active))}
@@ -635,8 +636,8 @@ internal class VpnSession(
             service?.let { gateway.setResearch(ResearchBridge.observer(it)) }
             if(attached!=null) attached.invoke(gateway) else gateway.attach(tunFD.toLong())
             alive=true;activeKind=kind;activeNetwork=network;selected(network,kind)
-            lastReplyAt=now();lastEchoAt=now();nextExitCheckAt=0;reconnectRequired=false
-            rttMode=-1;refreshRTT();lastEchoAt=0;lastReplyAt=0;refreshDemuxNetworks();refreshReserve()
+            nextExitCheckAt=0;reconnectRequired=false
+            rttMode=-1;refreshRTT();refreshDemuxNetworks();refreshReserve()
             event("active_network",label(kind))
         }catch(e:Exception){demuxRuntime=null;runtime.stop();client=null;throw e}
     }
@@ -659,8 +660,7 @@ internal class VpnSession(
             finishExitEcho("VPN-выход переподключён")
             current.reconnect(binder(network))
             reconnectRequired = false
-            lastReplyAt = now()
-            nextExitCheckAt = 0L
+            timing.start()
         } else {
             if (activeConfig.optString("transport") == "https") finishExitEcho("VPN-выход переподключён")
             current.migrateTo(key(network), binder(network))
@@ -668,7 +668,7 @@ internal class VpnSession(
         preparedNetwork = null
         preparedAt = 0
         lastSwitchAt = now()
-        lastEchoAt = now()
+        timing.pathStarted()
         nextProbeAt = now() + 500
         activeKind = kind
         activeNetwork = network
@@ -726,7 +726,7 @@ internal class VpnSession(
     fun checkExitIP() = submit {
         if (alive && client?.isConnected() == true && config.optBoolean("probe_exit_ip")) {
             client?.checkExitIP()
-            nextExitCheckAt = now() + 60000
+            nextExitCheckAt = now() + 300_000L
         }
     }
 
@@ -753,9 +753,9 @@ internal class VpnSession(
             if (!isBond && activeKind == CELLULAR) { recover("Лимит LTE исчерпан"); return }
         }
         val time = now()
-        if (config.optBoolean("probe_exit_ip") && client?.isConnected() == true && time >= nextExitCheckAt && time - lastEchoAt < 2000) {
+        if (config.optBoolean("probe_exit_ip") && timing.checkExit(interactive, nextExitCheckAt) && client?.isConnected() == true) {
             client?.checkExitIP()
-            nextExitCheckAt = time + 60000
+            nextExitCheckAt = time + 300_000L
         }
         if (demuxRuntime != null) { refreshDemuxNetworks(); refreshRelayStatus(); return }
         if (isBond) {
@@ -775,9 +775,9 @@ internal class VpnSession(
         if(vlessGroup?.exhausted(time)==true && networks.any{(kind,n)->n!=activeNetwork && (kind!=CELLULAR || cellAllowed()) && (retryAt[n]?:0L)<=time}){
             recover("Все серверы группы недоступны в текущей сети");return
         }
-        mixedGroup?.check(time,client?.isConnected()==true)?.let { rotateGroup(it) }
+        mixedGroup?.check(time,client?.isConnected()==true,timing.silence(),intervalMS)?.let { rotateGroup(it) }
         checkGroupHealth(time)
-        if (vlessGroup==null && !isAWG && (client?.isConnected() != true || time - lastReplyAt > maxOf(15000, intervalMS * 4))) {
+        if (vlessGroup==null && !isAWG && timing.needsReconnect(client?.isConnected() == true, intervalMS)) {
             reconnectRequired = true
             failedNetwork = activeNetwork
             recover("Нет рабочего транспортного соединения")
@@ -785,8 +785,8 @@ internal class VpnSession(
         }
         if (
             activeNetwork in networks.values &&
-                lastEchoAt > lastAttemptAt &&
-                time - lastEchoAt < maxOf(150L, intervalMS * 2)
+                timing.verifiedAt > lastAttemptAt &&
+                timing.silence() < maxOf(150L, intervalMS * 2)
         ) {
             failedNetwork = null
             if (time - lastSwitchAt > 30000)
@@ -795,8 +795,8 @@ internal class VpnSession(
                     retryAt.remove(it)
                 }
         }
-        if (vlessGroup==null && (!isAWG || awgPingSeen) && policy.isStalled(time - lastEchoAt, smoothedRTT, intervalMS)) {
-            recover("Нет ответов сервера: ${time - lastEchoAt} мс")
+        if (vlessGroup==null && (!isAWG || awgPingSeen) && policy.isStalled(timing.silence(), smoothedRTT, intervalMS)) {
+            recover("Нет ответов сервера: ${timing.silence()} мс")
         } else if (failedNetwork != null) {
             recover("Текущий путь недоступен")
         }
@@ -818,7 +818,7 @@ internal class VpnSession(
             networks.entries.firstOrNull {
                 it.value != activeNetwork && candidateAllowed(it.key, it.value) && (retryAt[it.value] ?: 0L) <= time
             } ?: return
-        nextProbeAt = time + 1500
+        nextProbeAt = time + if (interactive) 1500L else 25_000L
         try {
             client?.preparePath(key(reserve.value), binder(reserve.value)) ?: return
             preparedNetwork = reserve.value

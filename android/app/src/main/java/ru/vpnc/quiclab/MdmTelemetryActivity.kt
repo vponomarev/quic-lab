@@ -63,7 +63,7 @@ class MdmTelemetryActivity:Activity(){
    if(!MdmTelemetry.serverEnabled(this))MdmTelemetryService.stop(this)
    MdmTelemetry.status=if(MdmTelemetry.wanted(this))"Продолжается сбор по запросу сервера" else "Ручной сбор остановлен"
   })
-  panel.addView(ui.text("Без галочки отправка разрешена и через LTE. «Только Wi-Fi» накапливает данные и отправляет пакетом через любой Wi-Fi. Очередь: до 24 часов / 50 МиБ."))
+  panel.addView(ui.text("В постоянном режиме измерения отправляются пакетами раз в 5 минут. Без галочки отправка разрешена и через LTE. «Только Wi-Fi» накапливает данные и отправляет пакетом через любой Wi-Fi. Очередь: до 24 часов / 50 МиБ."))
   panel.addView(ui.text("SSID/BSSID точки доступа, MCC/MNC, идентификаторы обслуживающей соты и уровень сигнала позволяют определить ваше местоположение. GPS-координаты не собираются. Полученные сервером данные сохраняются после отключения."))
   panel.addView(ui.button("Разрешения Android · сбор в фоне"){
    startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+packageName)))

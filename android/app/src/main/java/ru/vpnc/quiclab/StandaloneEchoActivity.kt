@@ -506,7 +506,7 @@ class StandaloneEchoActivity : Activity() {
                 vpnExit.text="Exit IPv4: ${if(LabVpnService.exitState == "Проверка недоступна") "Недоступен" else LabVpnService.exitIP.ifBlank { "Недоступен" }}\n$exitStatus$age"
                 vpnTraffic.text="TX ↑ ${size(LabVpnService.txRate)}/с    RX ↓ ${size(LabVpnService.rxRate)}/с\nВсего: ↑ ${size(LabVpnService.txBytes.toDouble())}    ↓ ${size(LabVpnService.rxBytes.toDouble())}"
                 banner.text=if(LabVpnService.active && !LabVpnService.healthFresh(time)) "VPN · ждём ответы" else LabVpnService.statusLabel()
-                reserveView.text=if(LabVpnService.rttEnabled) "RTT: каждые ${LabVpnService.rttInterval/1000} с · $transport · ${LabVpnService.network}" else "RTT выключен · контроль связи: 5 с · $transport"
+                reserveView.text=if(LabVpnService.rttEnabled) "RTT: каждые ${LabVpnService.rttInterval/1000} с · $transport · ${LabVpnService.network}" else "RTT выключен · контроль связи каждые ${LabVpnService.rttInterval/1000} с · $transport"
                 LabVpnService.bondSnapshot?.let { snap ->
                     val paths=snap.optJSONArray("paths")
                     val rows=mutableListOf<String>()

@@ -303,7 +303,7 @@ func (g *Gateway) heartbeat(ctx context.Context, m *smux.Session, s gateway.Stre
 		var seq uint64
 		for g.probes.wait(ctx, 100*time.Millisecond) {
 			seq++
-			s.SetDeadline(time.Now().Add(15 * time.Second))
+			s.SetDeadline(time.Now().Add(45 * time.Second)) // allow a switch to 25s background probes
 			if json.NewEncoder(s).Encode(protocol.Frame{Seq: seq, SentNS: time.Since(start).Nanoseconds()}) != nil {
 				return
 			}

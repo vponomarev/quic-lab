@@ -18,6 +18,10 @@ import (
 const ALPN = "quic-lab-gateway/1"
 const MaxFlows = 128
 
+// Both endpoints must allow quiet periods. Foreground echoes and normal data
+// refresh the 90s idle timeout before a transport ping is necessary.
+const VPNKeepAlive = 30 * time.Second
+
 // Stream preserves TCP half-close for both QUIC and smux.
 type Stream interface {
 	io.ReadWriteCloser

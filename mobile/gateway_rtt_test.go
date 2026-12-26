@@ -92,8 +92,10 @@ func TestGatewayRTTToggleWithoutReconnect(t *testing.T) {
 			await("health", 7*time.Second) // past the old 15-second HTTPS read deadline
 			g.SetRTT(true, 1000)
 			await("echo", 3*time.Second)
-			g.SetRTT(false, 1000)
-			await("health", 7*time.Second)
+			g.SetRTT(false, 25000)
+			await("health", 28*time.Second)
+			g.SetRTT(true, 1000)
+			await("echo", 3*time.Second)
 			if !g.IsConnected() {
 				t.Fatal("transport lost")
 			}

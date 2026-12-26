@@ -79,7 +79,7 @@ internal object MdmRuntime {
     checkActive()
     if(quiet)MdmTelemetry.sampleOnce(context) else MdmTelemetry.reconcile(context)
     checkActive()
-    runCatching{MdmTelemetry.upload(context,allowed=::continuing)}
+    runCatching{MdmTelemetry.upload(context,quiet=quiet,allowed=::continuing)}
     checkActive()
     if(quiet){
      // Send applied revision/events without waiting or recursively applying another revision.

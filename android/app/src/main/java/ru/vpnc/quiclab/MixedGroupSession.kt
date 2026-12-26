@@ -73,10 +73,10 @@ internal class MixedGroupSession<T>(
     }
 
     /** Engine initialization, especially AWG, is never evidence of tunnel health. */
-    fun check(now: Long, connected: Boolean): Int? {
+    fun check(now: Long, connected: Boolean, silence: Long = now - lastHealthAt, interval: Long = 5000): Int? {
         if (closed) return null
         if (active == null) return policy.retry(now)
-        if (!connected || now - lastHealthAt >= 15000) return failed(generation, now)
+        if (!connected || silence >= maxOf(15_000L, interval * 3)) return failed(generation, now)
         return policy.retry(now)
     }
 

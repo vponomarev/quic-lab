@@ -460,7 +460,7 @@ class LabVpnService : VpnService() {
         }
 
         @Synchronized fun quality(now:Long):String {
-            if(!rttEnabled) return "RTT и jitter выключены · служебная проверка связи: 5 с"
+            if(!rttEnabled) return "RTT и jitter выключены · служебная проверка связи каждые ${rttInterval/1000} с"
             val jitter=stats.maxJitter(now)?.let{"%.1f мс".format(it)} ?: "—"
             val gap=if(lastEcho==0L) "—" else "%.0f мс".format(maxOf(stats.maxGap,if(active)(now-lastEcho).toDouble() else 0.0))
             return "Jitter max · 15 с: $jitter   ·   Пауза макс.: $gap\nСеансов: ${stats.sessions.size}"

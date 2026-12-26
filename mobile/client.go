@@ -21,6 +21,14 @@ import (
 	"quiclab/internal/protocol"
 )
 
+func (c *Client) quicConfig() *quic.Config {
+	period := 2 * time.Second // Standalone Echo.
+	if c.gatewayTLS != nil {
+		period = gateway.VPNKeepAlive
+	}
+	return &quic.Config{EnableDatagrams: c.gatewayTLS != nil, MaxIdleTimeout: 90 * time.Second, KeepAlivePeriod: period}
+}
+
 // SocketBinder runs before any packet is sent. The fd is borrowed, never owned.
 // Android must duplicate it with ParcelFileDescriptor.fromFd and close only the duplicate.
 type SocketBinder interface{ Bind(fd int64) error }
@@ -174,7 +182,7 @@ func (c *Client) startWithContext(parent context.Context, endpoint, serverName, 
 	}
 	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
-	conn, err := t.q.Dial(ctx, addr, cfg, &quic.Config{EnableDatagrams: c.gatewayTLS != nil, MaxIdleTimeout: 90 * time.Second, KeepAlivePeriod: 2 * time.Second})
+	conn, err := t.q.Dial(ctx, addr, cfg, c.quicConfig())
 	if err != nil {
 		cancel()
 		t.close()

@@ -11,6 +11,7 @@ internal object MdmTelemetry {
  internal val lock=Any()
  fun setManual(c:Context,enabled:Boolean)=MdmStore(c).setManualTelemetry(enabled)
  @Volatile var status="Сбор выключен"
+ private val batch=TelemetryBatch()
  private val uploading=java.util.concurrent.atomic.AtomicBoolean(false)
  @Volatile private var transfer:MdmTransport?=null
  private fun prefs(c:Context)=c.getSharedPreferences("mdm-radio-options",Context.MODE_PRIVATE)
@@ -65,17 +66,18 @@ internal object MdmTelemetry {
   val state=MdmStore(c).read()
   if(state.localGeneration==generation && wanted(c))MdmTelemetryStore(c).append(sample,System.currentTimeMillis())
  }
- fun upload(c:Context,allowed:()->Boolean={true}){
+ fun upload(c:Context,quiet:Boolean=false,allowed:()->Boolean={true}){
   if(!allowed() || !uploading.compareAndSet(false,true))return
-  try{uploadOnce(c,allowed)}finally{uploading.set(false)}
+  try{uploadOnce(c,quiet,allowed)}finally{uploading.set(false)}
  }
- private fun uploadOnce(c:Context,allowed:()->Boolean){
+ private fun uploadOnce(c:Context,quiet:Boolean,allowed:()->Boolean){
   val store=MdmStore(c)
   val state=store.read()
   if(!MdmTelemetryPolicy.consented(state))return
   val queue=MdmTelemetryStore(c);val records=queue.pending(System.currentTimeMillis())
   val dropped=queue.dropped()
   if(records.length()==0 && dropped<=prefs(c).getLong("reported_dropped",0))return
+  if(!batch.due(android.os.SystemClock.elapsedRealtime(),quiet))return
   val binding=state.binding!!
   val transport=MdmTransport(c,{store.secret()},wifiOnly={wifiOnly(c)})
   synchronized(lock){
