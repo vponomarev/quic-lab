@@ -45,20 +45,22 @@ internal object MdmRuntime {
    Diagnostics.event("mdm",JSONObject().put("event","restore_denied").put("error",it.javaClass.simpleName))
   }
  }
- fun session(context:Context,quiet:Boolean=false,selectedController:MdmController=controller(context)):MdmSession?=sessions.open{
+ fun session(context:Context,quiet:Boolean=false,selectedController:MdmController=controller(context),
+             sleeping:()->Boolean={false}):MdmSession?=sessions.open{
   val c=selectedController
   MdmApplyCoordinator(context).recover()
   if(!c.read().active)return@open null
   object:MdmSession{
    private val closed=AtomicBoolean(false)
    private fun continuing()=!closed.get() && !Thread.currentThread().isInterrupted
+   private fun canReport()=continuing() && !sleeping()
    override fun isActive()=continuing() && c.read().active
    private fun checkActive(){if(!isActive() || Thread.currentThread().isInterrupted)throw InterruptedException("MDM session closed")}
    override fun sync(){
     checkActive()
     var delivered:Pair<MdmState,MdmSyncResponse>?=null
     var received=android.os.SystemClock.elapsedRealtime()
-    if(!c.poll(wait=!quiet && !VlessProbeCoordinator.busy(),allowed=::continuing){state,response->
+    if(!c.poll(wait=!quiet && !sleeping() && !VlessProbeCoordinator.busy(),allowed=::continuing){state,response->
      checkActive()
      MdmTelemetry.setServerEnabled(context,response.telemetryEnabled)
      delivered=state to response;received=android.os.SystemClock.elapsedRealtime()
@@ -75,11 +77,18 @@ internal object MdmRuntime {
      else MdmVpnControl.execute(context,state,command,response.serverTime,received)
     }
     checkActive()
-    runCatching{c.report(allowed=::continuing){current->MdmDeviceReport.snapshot(context,current)}}
+    // A long poll may finish after suspend. Honor delivered commands and
+    // consent changes, but defer the extra HTTP calls and radio collection.
+    if(sleeping()){
+     if(MdmTelemetryService.running && !MdmTelemetry.wanted(context))MdmTelemetryService.stop(context)
+     return
+    }
+    runCatching{c.report(allowed=::canReport){current->MdmDeviceReport.snapshot(context,current)}}
     checkActive()
+    if(sleeping())return
     if(quiet)MdmTelemetry.sampleOnce(context) else MdmTelemetry.reconcile(context)
     checkActive()
-    runCatching{MdmTelemetry.upload(context,quiet=quiet,allowed=::continuing)}
+    runCatching{MdmTelemetry.upload(context,quiet=quiet,allowed=::canReport)}
     checkActive()
     if(quiet){
      // Send applied revision/events without waiting or recursively applying another revision.

@@ -233,6 +233,23 @@ func (c *Client) startWithContext(parent context.Context, endpoint, serverName, 
 	c.conn = conn
 	c.paths = []transport{t}
 	c.emit("connected", map[string]any{"local": t.udp.LocalAddr().String(), "remote": endpoint, "stream_id": stream.StreamID()})
+	if c.gatewayTLS != nil {
+		c.wg.Add(1)
+		go func() {
+			defer c.wg.Done()
+			c.probes.vpnHeartbeat(conn.Context(), gateway.QStream{Stream: stream}, func(call context.Context) (gateway.Stream, error) {
+				st, err := conn.OpenStreamSync(call)
+				if err != nil {
+					return nil, err
+				}
+				return gateway.QStream{Stream: st}, nil
+			}, c.emit)
+			if ctx.Err() == nil {
+				c.emit("disconnected", map[string]any{"reason": fmt.Sprint(context.Cause(conn.Context())), "auto_reconnect": false})
+			}
+		}()
+		return nil
+	}
 	start := time.Now()
 	c.wg.Add(2)
 	go func() {
@@ -251,7 +268,7 @@ func (c *Client) startWithContext(parent context.Context, endpoint, serverName, 
 					conn.CloseWithError(1, "send failed")
 					return
 				}
-				if c.gatewayTLS == nil && seq%uint64(max(1, 1000/intervalMS)) == 0 {
+				if seq%uint64(max(1, 1000/intervalMS)) == 0 {
 					enc.Encode(protocol.Frame{Transit: true, Seq: seq, SentNS: time.Since(start).Nanoseconds()})
 				}
 			}

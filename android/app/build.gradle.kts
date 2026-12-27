@@ -12,8 +12,8 @@ android {
         applicationId = "ru.vpnc.quiclab"
         minSdk = 30
         targetSdk = 35
-        versionCode = 84
-        versionName = "0.9.5-pre.19"
+        versionCode = 85
+        versionName = "0.9.5-pre.20"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     compileOptions {

@@ -101,6 +101,26 @@ class MdmQuietTest {
   try{session.sync()}finally{session.close()}
   assertEquals(listOf("sync","report","sync"),operations)
  }
+ @Test fun continuousSleepPollIsShortAndSkipsReportsEvenIfSuspendHappenedDuringPoll()=fixture{c->
+  active(c)
+  var asleep=false
+  val calls=mutableListOf<String>()
+  val controller=MdmController(MdmStore(c),{object:MdmGateway{
+   override fun post(b:MdmBinding,op:String,body:JSONObject,secret:String):JSONObject{
+    calls.add(op)
+    if(op=="sync"){
+     assertEquals(!asleep,body.getBoolean("wait"))
+     asleep=true
+     return JSONObject("""{"version":1,"epoch":1,"serverTime":"2026-11-04T00:00:00Z"}""")
+    }
+    return JSONObject().put("accepted",true)
+   }
+   override fun close(){}
+  }},{})
+  val session=MdmRuntime.session(c,selectedController=controller,sleeping={asleep})!!
+  try{session.sync();session.sync()}finally{session.close()}
+  assertEquals(listOf("sync","sync"),calls)
+ }
  @Test fun oneShotSampleRequiresLiveConsentAndCurrentAndroidPermission(){
   assertFalse(MdmBackground.canSample(false,true,true,true))
   assertFalse(MdmBackground.canSample(true,false,true,true))

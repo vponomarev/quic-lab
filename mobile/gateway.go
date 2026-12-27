@@ -1,7 +1,6 @@
 package mobile
 
 import (
-	"bufio"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -19,7 +18,6 @@ import (
 	"quiclab/internal/awg"
 	"quiclab/internal/bond"
 	"quiclab/internal/gateway"
-	"quiclab/internal/protocol"
 	"quiclab/internal/servertls"
 	"quiclab/internal/vless"
 )
@@ -297,28 +295,24 @@ func (g *Gateway) connectContext(parent context.Context, binder SocketBinder) er
 	return nil
 }
 func (g *Gateway) heartbeat(ctx context.Context, m *smux.Session, s gateway.Stream) {
-	defer s.Close()
-	start := time.Now()
+	// All streams in this protocol are initiated by the client. AcceptStream
+	// also wakes on socket errors, even with no live echo stream to read.
+	control, cancel := context.WithCancel(ctx)
+	defer cancel()
 	go func() {
-		var seq uint64
-		for g.probes.wait(ctx, 100*time.Millisecond) {
-			seq++
-			s.SetDeadline(time.Now().Add(45 * time.Second)) // allow a switch to 25s background probes
-			if json.NewEncoder(s).Encode(protocol.Frame{Seq: seq, SentNS: time.Since(start).Nanoseconds()}) != nil {
-				return
+		for {
+			unexpected, err := m.AcceptStream()
+			if err != nil {
+				break
 			}
+			unexpected.Close()
 		}
+		m.Close()
+		cancel()
 	}()
-	scan := bufio.NewScanner(s)
-	scan.Buffer(make([]byte, 1024), 4096)
-	for scan.Scan() {
-		var f protocol.Frame
-		if json.Unmarshal(scan.Bytes(), &f) != nil {
-			break
-		}
-		g.emit("echo", map[string]any{"rtt_ms": float64(time.Since(start).Nanoseconds()-f.SentNS) / 1e6, "connection_id": f.ConnectionID})
-	}
-	m.Close()
+	g.probes.vpnHeartbeat(control, s, func(call context.Context) (gateway.Stream, error) {
+		return g.openMuxStream(call, m)
+	}, g.emit)
 	if ctx.Err() == nil {
 		g.emit("disconnected", map[string]any{"detail": "HTTPS tunnel closed; existing flows ended"})
 	}

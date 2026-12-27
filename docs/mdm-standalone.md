@@ -14,6 +14,10 @@ Both `/etc/quic-lab/server.json` and `admin.json` must contain `"management_only
 
 Entry: `/lab/mdm`. Separate invitation QR/link, explicit client consent, current/external configuration, commands and telemetry work independently of VPN provisioning. MDM device API still requires TLS 1.2 or newer. VPN provisioning/capture endpoints return 404. Management devices can remain unassigned to VPN users.
 
+### Android sleep behavior
+
+In continuous mode (including when VPN is active), the Android client detects at least one second of CPU suspend after screen-off. It then checks for commands at most once every two hours, without long polling or immediate retries. This timer does not wake the phone. Commands may expire before the next check. Device reports, radio sampling and telemetry uploads resume when the screen becomes interactive. The existing quiet job for devices with VPN off has its own schedule.
+
 Encrypted GUI/CLI backup and offline restore remain available; see [server-backup.md](server-backup.md). Keep copies off the host. Restoring an archive requires the matching server version.
 
 The device management overview can grant **user configuration editing** per binding

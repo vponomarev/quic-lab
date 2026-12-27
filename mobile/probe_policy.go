@@ -6,6 +6,8 @@ import (
 	"time"
 )
 
+const sleepProbeInterval = 15 * time.Minute
+
 // A nil policy preserves Echo's original cadence. VPN opts in explicitly.
 type probePolicy struct {
 	mu         sync.Mutex
@@ -20,9 +22,8 @@ func (p *probePolicy) set(enabled bool, interval time.Duration) {
 	defer p.mu.Unlock()
 	if enabled {
 		interval = min(max(interval, time.Second), 5*time.Second)
-	} else {
-		// Existing callers request the 5s watchdog. A sleeping VPN can
-		// explicitly opt into the longer health interval.
+	} else if interval != sleepProbeInterval {
+		// Only the sleeping Android VPN requests the 15 minute policy.
 		interval = min(max(interval, 5*time.Second), 25*time.Second)
 	}
 	if p.configured && p.enabled == enabled && p.interval == interval {

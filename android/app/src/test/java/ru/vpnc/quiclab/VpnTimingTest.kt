@@ -30,6 +30,28 @@ class VpnTimingTest {
         assertEquals(5000L, timer.interval(0, false, false, true))
     }
 
+    @Test fun suspendDelaysOnlyControlProbesAndNeverTransportRecovery() {
+        timer.screen(false)
+        timer.start()
+        elapsed += 90_000
+        awake += 90_000
+        assertEquals(25_000L, timer.interval(0, false, false, false))
+        elapsed += 110_000
+        awake += 21_000
+        val sleeping = timer.interval(0, false, false, false)
+        assertEquals(900_000L, sleeping)
+        assertFalse(timer.needsReconnect(true, sleeping))
+        assertTrue(timer.needsReconnect(false, sleeping))
+        assertFalse(MigrationPolicy().isStalled(timer.silence(), 100.0, sleeping))
+        assertEquals(25_000L, timer.interval(0, false, true, false))
+        assertEquals(5000L, timer.interval(0, false, false, true))
+        assertEquals(1000L, timer.interval(1000, false, false, false))
+        timer.screen(true)
+        assertEquals(1000L, timer.interval(1000, true, false, false))
+        timer.screen(false)
+        assertEquals(25_000L, timer.interval(0, false, false, false))
+    }
+
     @Test fun automaticExitCheckWaitsForScreenAndRecentReply() {
         timer.reply()
         assertFalse(timer.checkExit(false, 0))

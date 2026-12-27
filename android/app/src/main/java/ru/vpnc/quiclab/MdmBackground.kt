@@ -38,7 +38,7 @@ internal object MdmBackground {
  fun job(c:Context,periodic:Boolean):JobInfo {
   val builder=JobInfo.Builder(if(periodic)PERIODIC else IMMEDIATE,ComponentName(c,MdmQuietJob::class.java))
    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-  if(periodic)builder.setPeriodic(2*60*60*1000L).setPersisted(true)
+  if(periodic)builder.setPeriodic(MdmSleepPolicy.PERIOD_MS).setPersisted(true)
   else builder.setMinimumLatency(1000)
   return builder.build()
  }

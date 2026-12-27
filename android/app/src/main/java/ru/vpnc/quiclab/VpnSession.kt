@@ -294,6 +294,8 @@ internal class VpnSession(
     private var alive = false
     private var reconnectRequired = false
     private val timing = VpnTiming(SystemClock::elapsedRealtime, SystemClock::uptimeMillis)
+    private val allowSleepProbes = service != null && !isBond && mixedGroup == null &&
+        config.optString("transport", "quic") in setOf("quic", "https")
     private var interactive = true
     @Volatile private var activeNetwork: Network? = null
     fun probeNetwork():Network?=activeNetwork
@@ -319,6 +321,7 @@ internal class VpnSession(
     private fun refreshRTT() {
         val context = service ?: return // Echo retains its independent cadence.
         interactive = context.getSystemService(android.os.PowerManager::class.java).isInteractive
+        if (allowSleepProbes) timing.screen(interactive)
         val mode = VpnRttSettings.interval(context, interactive)
         val interval = timing.interval(mode, interactive, isVLESS, isBond)
         if (mode == rttMode && interval == intervalMS) return
@@ -737,6 +740,10 @@ internal class VpnSession(
         }
         refreshReserve()
         if (!alive) return
+        if (allowSleepProbes && !interactive && rttMode == 0L &&
+            intervalMS != VpnTiming.SLEEP_PROBE_MS && timing.slept()) {
+            refreshRTT()
+        }
         pendingGroupStart?.let { pending ->
             if (networks[pending.kind] != pending.network || (pending.kind == CELLULAR && !cellAllowed())) {
                 pendingGroupStart = null
@@ -946,6 +953,7 @@ internal class VpnSession(
         awgPingSeen = false
         alive = false
         reconnectRequired = false
+        timing.screen(true)
         activeNetwork = null
         failedNetwork = null
         preparedNetwork = null

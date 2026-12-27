@@ -21,10 +21,12 @@ class MdmService:Service(){
  private var worker:Thread?=null
  private val ending=AtomicBoolean(false)
  private var retained=false
+ private var monitor:MdmSleepMonitor?=null
  private val handler=Handler(Looper.getMainLooper())
  private val checkpoint=object:Runnable{
   override fun run(){
-   if(ending.get())return
+   // The VPN has its own checkpoint and each MDM request saves its budget on close.
+   if(ending.get() || monitor?.sleeping()==true)return
    runCatching{VpnBudgetRun.sharedForContext(this@MdmService).checkpoint()}
     .onFailure{status="Не удалось сохранить LTE-бюджет";session?.close();stopSelf()}
    if(!ending.get())handler.postDelayed(this,2000)
@@ -48,13 +50,20 @@ class MdmService:Service(){
    VpnProcessRecovery.restore(this)
    runCatching{MdmTelemetry.reconcile(this)}
    status="MDM включено"
+   val sleep=MdmSleepMonitor(this){
+    handler.removeCallbacks(checkpoint)
+    handler.post(checkpoint)
+   }
+   monitor=sleep
    handler.post(checkpoint)
    worker=Thread({
     var delay=1000L
     while(!ending.get()){
      try{
+      sleep.awaitPoll()
+      if(ending.get())break
       if(owner==null && MdmBackground.mode(this)!="continuous"){stopSelf();break}
-      val selected=session ?: (owner?.invoke(applicationContext) ?: MdmRuntime.session(applicationContext))
+      val selected=session ?: (owner?.invoke(applicationContext) ?: MdmRuntime.session(applicationContext,sleeping=sleep::sleeping))
       if(selected==null){Thread.sleep(250);continue}
       session=selected
       if(ending.get()){selected.close();break}
@@ -64,7 +73,7 @@ class MdmService:Service(){
      catch(_:Exception){
       if(ending.get())break
       status="MDM: ожидание связи"
-      try{Thread.sleep(delay+Random.nextLong(0,delay/4+1))}catch(_:InterruptedException){break}
+      try{sleep.pause(delay+Random.nextLong(0,delay/4+1))}catch(_:InterruptedException){break}
       delay=(delay*2).coerceAtMost(60000)
      }
     }
@@ -78,6 +87,7 @@ class MdmService:Service(){
  override fun onDestroy(){
   foregroundReady=false
   ending.set(true);handler.removeCallbacks(checkpoint);session?.close();worker?.interrupt()
+  monitor?.close();monitor=null
   if(retained){retained=false;runCatching{VpnBudgetRun.sharedForContext(this).releaseControl()}}
   session=null;AppServiceNotification.stop(this);super.onDestroy()
  }

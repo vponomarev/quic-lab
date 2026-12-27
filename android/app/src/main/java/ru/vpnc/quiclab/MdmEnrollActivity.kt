@@ -67,7 +67,7 @@ class MdmEnrollActivity:Activity(){
       MdmBackground.setQuiet(this,index==1);MdmRuntime.restore(this,foreground=true);dialog.dismiss();render()
      }.setNegativeButton("Отмена",null).show()
    })
-   panel.addView(ui.text("В тихом режиме нет постоянной службы и непрерывного сбора. Синхронизация — примерно раз в 2 часа и при открытии приложения; Android может отложить её дольше. При включённом VPN связь постоянная."))
+   panel.addView(ui.text("В тихом режиме без VPN синхронизация идёт примерно раз в 2 часа и при открытии приложения. При включённом VPN работает постоянная служба. В глубоком сне она проверяет команды не чаще раза в 2 часа. Android может отложить проверку дольше."))
    telemetryButton=ui.button("Данные Wi-Fi и сот"){startActivity(Intent(this,MdmTelemetryActivity::class.java))}
    panel.addView(telemetryButton);refreshTelemetryButton()
    rights(state.rights)

@@ -22,6 +22,10 @@ func TestVPNIdleTraffic(t *testing.T) {
 	if on, d, _ := g.probes.snapshot(time.Second); on || d != 25*time.Second {
 		t.Errorf("background health interval %v, enabled %v", d, on)
 	}
+	g.SetRTT(false, 900000)
+	if on, d, _ := g.probes.snapshot(time.Second); on || d != 15*time.Minute {
+		t.Errorf("sleep scheduled a premature probe after %v", d)
+	}
 	g.SetRTT(true, 1000)
 	if on, d, _ := g.probes.snapshot(time.Second); !on || d != time.Second {
 		t.Error("foreground RTT did not resume")

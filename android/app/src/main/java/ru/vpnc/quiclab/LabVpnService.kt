@@ -460,6 +460,7 @@ class LabVpnService : VpnService() {
         }
 
         @Synchronized fun quality(now:Long):String {
+            if (!rttEnabled && rttInterval == VpnTiming.SLEEP_PROBE_MS) return "Сон · проверка связи не чаще раза в 15 минут"
             if(!rttEnabled) return "RTT и jitter выключены · служебная проверка связи каждые ${rttInterval/1000} с"
             val jitter=stats.maxJitter(now)?.let{"%.1f мс".format(it)} ?: "—"
             val gap=if(lastEcho==0L) "—" else "%.0f мс".format(maxOf(stats.maxGap,if(active)(now-lastEcho).toDouble() else 0.0))
